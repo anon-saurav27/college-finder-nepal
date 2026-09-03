@@ -1,0 +1,13 @@
+{
+  "name": "college-finder-nepal",
+  "private": true,
+  "version": "0.1.0",
+  "description": "College Finder Nepal platform monorepo",
+  "scripts": {
+    "web": "npm --prefix apps/web run dev",
+    "web:build": "npm --prefix apps/web run build",
+    "backend": "npm --prefix backend run dev",
+    "backend:build": "npm --prefix backend run build",
+    "mobile": "npm --prefix apps/mobile start"
+  }
+}

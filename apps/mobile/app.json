@@ -1,0 +1,10 @@
+{
+  "expo": {
+    "name": "College Finder Nepal",
+    "slug": "college-finder-nepal",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": { "backgroundColor": "#102a43" }
+  }
+}

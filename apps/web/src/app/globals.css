@@ -1,0 +1,72 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --brand-primary: #1D4ED8;
+  --brand-secondary: #2563EB;
+  --brand-accent-bg: #EFF6FF;
+  --brand-accent-border: #DBEAFE;
+}
+
+body {
+  @apply text-base bg-[#FAFAFA] text-slate-900 antialiased selection:bg-blue-600 selection:text-white dark:bg-slate-950 dark:text-slate-100;
+}
+
+/* Native Dialog Light-Dismiss, Backdrop & Scroll Containment */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(3px);
+}
+
+/* Validate Input After Interaction (:user-invalid & :user-valid) */
+input:user-invalid,
+textarea:user-invalid,
+select:user-invalid {
+  border-color: #d93025 !important;
+  background-color: #fce8e6;
+}
+
+input:user-valid,
+textarea:user-valid {
+  border-color: #188038;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+button:focus-visible {
+  outline: 3px solid #1D4ED8;
+  outline-offset: 2px;
+}
+
+/* Defer layout and paint for strictly below-the-fold sections */
+.deferred-section {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 38rem;
+}
+
+:root { --font-sans: "Segoe UI", system-ui; --font-serif: Georgia; }
+.action-chip { @apply inline-flex min-h-10 items-center gap-2 rounded-xl border border-blue-200 bg-white px-3 py-2 text-sm font-semibold text-blue-800 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-blue-200; }
+.action-chip[aria-pressed=true] { @apply bg-blue-700 text-white dark:bg-blue-700 dark:text-white; }
+.panel { @apply rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900; }
+.skip-link { position:fixed; top:0; left:1rem; transform:translateY(-120%); z-index:100; background:white; color:#164bb7; padding:.8rem; }
+.skip-link:focus { transform:none; }
+a:focus-visible, summary:focus-visible { outline:3px solid #4083ff; outline-offset:3px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; scroll-behavior:auto !important; }
+}
+
+.filter-input { @apply mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900; }
+
+.campus-map-pin {
+  @apply grid place-items-center rounded-full border-2 border-white bg-blue-700 text-xs font-bold text-white shadow-md;
+}
+.campus-map-pin-selected { @apply bg-slate-900 ring-2 ring-blue-400; }
+.leaflet-popup-content { font-size: 0.9375rem; line-height: 1.45; }

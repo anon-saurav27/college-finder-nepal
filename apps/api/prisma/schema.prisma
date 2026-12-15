@@ -1,0 +1,689 @@
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+enum UserRole {
+  ADMIN
+  UNIVERSITY
+  COLLEGE
+  USER
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+}
+
+enum ApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum AffiliationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum StructureType {
+  YEARLY
+  SEMESTER
+}
+
+enum TermType {
+  YEAR
+  SEMESTER
+}
+
+enum CollegeProgramStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum ApplicationStatus {
+  SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+  WITHDRAWN
+}
+
+enum DocumentType {
+  CITIZENSHIP_ID
+  TRANSCRIPT
+  CHARACTER_CERT
+  PASSPORT_PHOTO
+  OTHER
+}
+
+enum EmailStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+enum VisitType {
+  CAMPUS_TOUR
+  COUNSELING_CALLBACK
+}
+
+enum VisitStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+}
+
+model User {
+  id                  String    @id @default(uuid())
+  email               String    @unique
+  passwordHash        String
+  fullName            String
+  phone               String?
+  role                UserRole  @default(USER)
+  status              UserStatus @default(ACTIVE)
+  // Legacy account fields are retained for database compatibility and excluded from the client.
+  emailVerified       Boolean   @default(false) @ignore
+  verificationToken   String? @ignore
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  totpSecret          String? @ignore
+  totpEnabled         Boolean   @default(false) @ignore
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  university          University?
+  college             College?
+  applications        Application[]
+  favorites           Favorite[]
+  refreshTokens       RefreshToken[]
+  passwordResets      PasswordReset[] @ignore
+  auditLogs           AuditLog[]
+  collegeActivity     StudentCollegeActivity[]
+  studentProfile      StudentProfile?
+  reviews             CollegeReview[]
+  questions           CollegeQuestion[]
+  campusVisits        CampusVisit[]
+
+  @@index([role, status])
+  @@index([email])
+}
+
+model RefreshToken {
+  id          String   @id @default(uuid())
+  userId      String
+  tokenHash   String   @unique
+  familyId    String
+  isRevoked   Boolean  @default(false)
+  expiresAt   DateTime
+  userAgent   String?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+}
+
+/// Historical reset requests, excluded from the application client.
+model PasswordReset {
+  id          String   @id @default(uuid())
+  userId      String
+  tokenHash   String   @unique
+  usedAt      DateTime?
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+
+  @@ignore
+}
+
+model Province {
+  id        String     @id @default(uuid())
+  name      String     @unique
+  districts District[]
+  colleges  College[]
+}
+
+model District {
+  id         String    @id @default(uuid())
+  provinceId String
+  name       String
+  province   Province  @relation(fields: [provinceId], references: [id], onDelete: Cascade)
+  cities     City[]
+  colleges   College[]
+
+  @@unique([provinceId, name])
+}
+
+model City {
+  id           String       @id @default(uuid())
+  districtId   String
+  name         String
+  district     District     @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  universities University[]
+  colleges     College[]
+
+  @@unique([districtId, name])
+}
+
+model ProgramLevel {
+  id        String    @id @default(uuid())
+  name      String    @unique
+  rankOrder Int       @default(0)
+  programs  Program[]
+}
+
+model University {
+  id              String         @id @default(uuid())
+  userId          String?        @unique
+  name            String         @unique
+  slug            String         @unique
+  description     String?
+  logoUrl         String?
+  bannerUrl       String?
+  website         String?
+  contactEmail    String?
+  contactPhone    String?
+  address         String?
+  cityId          String?
+  establishedYear Int?
+  approvalStatus  ApprovalStatus @default(PENDING)
+  deletedAt       DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  user            User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  city            City?          @relation(fields: [cityId], references: [id], onDelete: SetNull)
+  programs        Program[]
+  colleges        College[]
+  entranceExams    EntranceExam[]
+
+  @@index([approvalStatus])
+  @@index([name])
+}
+
+model Program {
+  id               String        @id @default(uuid())
+  universityId     String
+  levelId          String
+  name             String
+  code             String
+  slug             String
+  description      String?
+  structureType    StructureType
+  durationUnits    Int
+  durationYears    Float
+  totalCreditHours  Float         @default(0)
+  careerProspects   String?
+  baseEligibility   String?
+  accreditationBody String?
+  eligibleStreams   String[]      @default(["Science", "Management", "Humanities"])
+  deletedAt         DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  university       University       @relation(fields: [universityId], references: [id], onDelete: Cascade)
+  level            ProgramLevel     @relation(fields: [levelId], references: [id])
+  terms            Term[]
+  collegePrograms  CollegeProgram[]
+
+  @@unique([universityId, name, levelId])
+  @@unique([universityId, slug])
+  @@index([universityId, levelId, structureType])
+  @@index([name])
+}
+
+model Term {
+  id         String    @id @default(uuid())
+  programId  String
+  type       TermType
+  termNumber Int
+  title      String
+
+  program    Program   @relation(fields: [programId], references: [id], onDelete: Cascade)
+  subjects   Subject[]
+
+  @@unique([programId, termNumber])
+}
+
+model Subject {
+  id             String   @id @default(uuid())
+  termId         String
+  code           String
+  name           String
+  creditHours    Float
+  isElective     Boolean  @default(false)
+  electiveGroup  String?
+  description    String?
+  theoryMarks    Int?
+  practicalMarks Int?
+  orderIndex     Int      @default(0)
+
+  term           Term     @relation(fields: [termId], references: [id], onDelete: Cascade)
+
+  @@index([termId, orderIndex])
+}
+
+model College {
+  id                String            @id @default(uuid())
+  userId            String?           @unique
+  universityId      String            // Required & immutable except by Admin
+  name              String
+  slug              String            @unique
+  description       String?
+  logoUrl           String?
+  bannerUrl         String?
+  address           String?
+  provinceId        String?
+  districtId        String?
+  cityId            String?
+  latitude          Float?
+  longitude         Float?
+  contactEmail      String?
+  contactPhone      String?
+  website           String?
+  establishedYear   Int?
+  facilities        String[]          @default([])
+  accreditations    String[]          @default([])
+  approvalStatus    ApprovalStatus    @default(PENDING)
+  institutionType   String?
+  studentActivity   StudentCollegeActivity[]
+  affiliationStatus AffiliationStatus @default(PENDING)
+  deletedAt         DateTime?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  user              User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  university        University        @relation(fields: [universityId], references: [id])
+  province          Province?         @relation(fields: [provinceId], references: [id])
+  district          District?         @relation(fields: [districtId], references: [id])
+  city              City?             @relation(fields: [cityId], references: [id])
+  hostel            Hostel?
+  images            Image[]
+  faqs              CollegeFaq[]
+  collegePrograms   CollegeProgram[]
+  reviews           CollegeReview[]
+  questions         CollegeQuestion[]
+  campusVisits      CampusVisit[]
+  inquiryMessages   InquiryMessage[]
+  analyticsEvents   AnalyticsEvent[]
+
+  @@index([universityId, approvalStatus])
+  @@index([provinceId, districtId, cityId])
+  @@index([name])
+}
+
+model Hostel {
+  id             String   @id @default(uuid())
+  collegeId      String   @unique
+  isAvailable    Boolean  @default(false)
+  boysAvailable  Boolean  @default(false)
+  girlsAvailable Boolean  @default(false)
+  capacity       Int?
+  monthlyFee     Float?
+  facilities     String[] @default([])
+  description    String?
+
+  college        College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+}
+
+model Image {
+  id        String   @id @default(uuid())
+  collegeId String
+  url       String
+  caption   String?
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  college   College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+}
+
+model CollegeFaq {
+  id        String  @id @default(uuid())
+  collegeId String
+  question  String
+  answer    String
+  sortOrder Int     @default(0)
+
+  college   College @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+}
+
+model CollegeProgram {
+  id                    String               @id @default(uuid())
+  collegeId             String
+  programId             String
+  seats                 Int                  @default(48)
+  intakeMonths          String[]             @default(["September"])
+  eligibility           String?
+  minGpa                Float?
+  entranceExam          String?
+  requiredDocuments     String[]             @default([])
+  admissionRequirements String?
+  careerProspects       String?
+  durationNotes         String?
+  applicationDeadline   DateTime?
+  status                CollegeProgramStatus @default(ACTIVE)
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  college               College              @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  program               Program              @relation(fields: [programId], references: [id], onDelete: Cascade)
+  feeStructure          FeeStructure?
+  scholarships          Scholarship[]
+  applications          Application[]
+  favorites             Favorite[]
+
+  @@unique([collegeId, programId])
+  @@index([collegeId, status])
+  @@index([programId, status])
+}
+
+model FeeStructure {
+  verifiedSourceUrl String?
+  id                String         @id @default(uuid())
+  collegeProgramId  String         @unique
+  admissionFee      Float          @default(0)
+  tuitionPerTerm    Float          @default(0)
+  totalEstimatedFee Float          @default(0)
+  otherFees         Float          @default(0)
+  currency          String         @default("NPR")
+  notes             String?
+
+  collegeProgram    CollegeProgram @relation(fields: [collegeProgramId], references: [id], onDelete: Cascade)
+
+  @@index([totalEstimatedFee])
+}
+
+model Scholarship {
+  id               String         @id @default(uuid())
+  collegeProgramId String
+  title            String
+  type             String
+  criteria         String
+  percentage       Float
+  deadline         DateTime?
+
+  collegeProgram   CollegeProgram @relation(fields: [collegeProgramId], references: [id], onDelete: Cascade)
+}
+
+model Application {
+  id                   String                     @id @default(uuid())
+  userId               String
+  collegeProgramId     String
+  preferredIntake      String
+  fullName             String
+  email                String
+  phone                String
+  dateOfBirth          String
+  gender               String
+  address              String
+  gpaOrPercentage      Float
+  previousInstitution  String
+  passingYear          Int
+  entranceScore        String?
+  statementOfPurpose   String?
+  consentGiven         Boolean                    @default(true)
+  status               ApplicationStatus          @default(SUBMITTED)
+  collegeInternalNotes String?
+  award                Json?
+  deletedAt            DateTime?
+  createdAt            DateTime                   @default(now())
+  updatedAt            DateTime                   @updatedAt
+
+  user                 User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collegeProgram       CollegeProgram             @relation(fields: [collegeProgramId], references: [id], onDelete: Cascade)
+  documents            ApplicationDocument[]
+  statusHistory        ApplicationStatusHistory[]
+  emailLogs            EmailLog[] @ignore
+
+  @@index([userId, status])
+  @@index([collegeProgramId, status, createdAt])
+}
+
+model ApplicationDocument {
+  id            String       @id @default(uuid())
+  applicationId String
+  docType       DocumentType
+  originalName  String
+  storageKey    String
+  mimeType      String
+  sizeBytes     Int
+  createdAt     DateTime     @default(now())
+
+  application   Application  @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+}
+
+model ApplicationStatusHistory {
+  id            String            @id @default(uuid())
+  applicationId String
+  fromStatus    ApplicationStatus?
+  toStatus      ApplicationStatus
+  changedById   String
+  note          String?
+  createdAt     DateTime          @default(now())
+
+  application   Application       @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+}
+
+/// Historical delivery records, excluded from the application client.
+model EmailLog {
+  id            String       @id @default(uuid())
+  applicationId String?
+  recipient     String
+  subject       String
+  template      String
+  payloadJson   String?
+  status        EmailStatus  @default(QUEUED)
+  attempts      Int          @default(0)
+  lastError     String?
+  sentAt        DateTime?
+  createdAt     DateTime     @default(now())
+  updatedAt     DateTime     @updatedAt
+
+  application   Application? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+
+  @@ignore
+}
+
+model Favorite {
+  id               String         @id @default(uuid())
+  userId           String
+  collegeProgramId String
+  createdAt        DateTime       @default(now())
+
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  collegeProgram   CollegeProgram @relation(fields: [collegeProgramId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, collegeProgramId])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  actorId    String
+  actorRole  UserRole
+  action     String
+  entityType String
+  entityId   String?
+  metadata   String?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor      User     @relation(fields: [actorId], references: [id], onDelete: Cascade)
+
+  @@index([actorId, createdAt])
+  @@index([entityType, createdAt])
+}
+
+model StudentProfile {
+  id                  String   @id @default(uuid())
+  userId              String   @unique
+  phone               String?
+  dateOfBirth         String?
+  gender              String?
+  address             String?
+  seeGpa              Float?
+  plusTwoGpa          Float?
+  plusTwoStream       String?
+  plusTwoBoard        String?
+  previousInstitution String?
+  passingYear         Int?
+  entranceExamName    String?
+  entranceScore       String?
+  citizenshipNo       String?
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model EntranceExam {
+  universityId String?
+  university University? @relation(fields: [universityId], references: [id], onDelete: SetNull)
+  @@index([universityId, examDate])
+  id                String   @id @default(uuid())
+  slug              String   @unique
+  name              String
+  shortCode         String
+  conductingBody    String
+  applicableStreams String[] @default([])
+  minGpa            Float    @default(2.0)
+  examDate          DateTime
+  formOpenDate      DateTime
+  formDeadline      DateTime
+  examFeeNpr        Int      @default(1500)
+  syllabusSummary   String
+  cutoffNotes       String
+  officialUrl       String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+
+model CollegeReview {
+  allowFeature Boolean @default(false)
+  featured Boolean @default(false)
+  reported Boolean @default(false)
+  id                   String   @id @default(uuid())
+  collegeId            String
+  userId               String
+  authorName           String
+  programAttended      String?
+  graduationYear       Int?
+  academicsRating      Int
+  infrastructureRating Int
+  placementsRating     Int
+  valueRating          Int
+  campusLifeRating     Int
+  overallRating        Float
+  title                String
+  comment              String
+  isVerified           Boolean  @default(true)
+  isHidden             Boolean  @default(false)
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  college              College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  user                 User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, createdAt])
+}
+
+model CollegeQuestion {
+  id             String    @id @default(uuid())
+  collegeId      String
+  userId         String
+  authorName     String
+  question       String
+  answer         String?
+  answeredByName String?
+  answeredByRole String?
+  answeredAt     DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  college        College   @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, createdAt])
+}
+
+model CampusVisit {
+  id              String      @id @default(uuid())
+  collegeId       String
+  userId          String?
+  visitorName     String
+  visitorEmail    String
+  visitorPhone    String
+  visitType       VisitType
+  preferredDate   String
+  preferredSlot   String
+  programInterest String?
+  notes           String?
+  status          VisitStatus @default(PENDING)
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  college         College     @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  user            User?       @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([collegeId, status, createdAt])
+}
+
+model InquiryMessage {
+  id            String   @id @default(uuid())
+  collegeId     String
+  studentUserId String
+  senderUserId  String
+  senderName    String
+  senderRole    UserRole
+  body          String
+  createdAt     DateTime @default(now())
+
+  college       College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, studentUserId, createdAt])
+}
+
+model AnalyticsEvent {
+  id         String   @id @default(uuid())
+  collegeId  String
+  eventType  String
+  offeringId String?
+  userId     String?
+  createdAt  DateTime @default(now())
+
+  college    College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@index([collegeId, eventType, createdAt])
+}
+
+
+model StudentCollegeActivity {
+  id           String   @id @default(uuid())
+  userId       String
+  collegeId    String
+  saved        Boolean  @default(false)
+  interested   Boolean  @default(false)
+  lastViewedAt DateTime?
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  college      College  @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, collegeId])
+  @@index([userId, lastViewedAt])
+}

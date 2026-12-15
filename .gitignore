@@ -1,16 +1,25 @@
 node_modules/
 dist/
-build/
+.next/
+.next-build/
+.next-qa/
+test-results/
+.turbo/
 .expo/
-.expo-shared/
 coverage/
-.env
-.env.*
-!.env.example
 *.log
-.DS_Store
-.vscode/
+.env
+.env.local
+.env.*.local
+uploads_local/
+.data/
+*.tsbuildinfo
+demo-credentials/
+~$*.docx
 
-# Prisma local artifacts
-prisma/*.db
-prisma/*.db-journal
+# Documentation & reports (kept local only)
+*.md
+docs/
+commands.txt
+*.docx
+*.pdf

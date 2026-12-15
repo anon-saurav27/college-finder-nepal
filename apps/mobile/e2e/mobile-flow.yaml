@@ -1,0 +1,20 @@
+appId: np.edu.collegenepal.app
+---
+- launchApp
+- assertVisible: "EduPool"
+- scrollUntilVisible:
+    element: "Find scholarships"
+    direction: DOWN
+- tapOn: "Find scholarships"
+- assertVisible: "Search scholarships"
+- tapOn: "Go back"
+- tapOn: "Search"
+- tapOn: "Open search filters"
+- assertVisible: "Filter courses"
+- tapOn: "Close"
+- tapOn: "Saved"
+- assertVisible: "Saved courses.*"
+- tapOn: "Apps"
+- assertVisible: "Sign In to Track Applications"
+- tapOn: "Profile"
+- assertVisible: "Student Email"

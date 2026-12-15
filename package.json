@@ -1,13 +1,31 @@
 {
-  "name": "college-finder-nepal",
+  "name": "collegenepal-monorepo",
+  "version": "1.0.0",
   "private": true,
-  "version": "0.1.0",
-  "description": "College Finder Nepal platform monorepo",
+  "description": "CollegeNepal - Production-ready College & Course Finder Platform for Nepal (Web + Mobile + API)",
+  "packageManager": "pnpm@11.15.1",
   "scripts": {
-    "web": "npm --prefix apps/web run dev",
-    "web:build": "npm --prefix apps/web run build",
-    "backend": "npm --prefix backend run dev",
-    "backend:build": "npm --prefix backend run build",
-    "mobile": "npm --prefix apps/mobile start"
+    "build": "turbo run build",
+    "dev": "turbo run dev --filter=@collegenepal/api --filter=@collegenepal/web --parallel",
+    "dev:api": "pnpm --filter @collegenepal/api dev",
+    "dev:web": "pnpm --filter @collegenepal/web dev",
+    "dev:mobile": "pnpm --filter @collegenepal/mobile dev",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "test:cov": "pnpm --filter @collegenepal/api test:cov",
+    "test:e2e": "pnpm --filter @collegenepal/web test:e2e",
+    "db:generate": "pnpm --filter @collegenepal/api db:generate",
+    "db:migrate": "pnpm --filter @collegenepal/api db:migrate",
+    "db:seed": "pnpm --filter @collegenepal/api db:seed",
+    "security:scan": "node scripts/zap-baseline.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.0",
+    "typescript": "^5.7.3"
   }
 }
+

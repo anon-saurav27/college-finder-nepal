@@ -1,10 +1,29 @@
 {
   "expo": {
-    "name": "College Finder Nepal",
-    "slug": "college-finder-nepal",
-    "version": "0.1.0",
+    "name": "EduPool",
+    "slug": "collegenepal",
+    "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
-    "splash": { "backgroundColor": "#102a43" }
+    "scheme": "collegenepal",
+    "userInterfaceStyle": "automatic",
+    "primaryColor": "#1D4ED8",
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1D4ED8"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "np.edu.collegenepal.app"
+    },
+    "android": {
+      "package": "np.edu.collegenepal.app",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1D4ED8"
+      }
+    }
   }
 }
+

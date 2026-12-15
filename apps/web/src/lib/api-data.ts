@@ -88,6 +88,9 @@ export interface OfferingItem {
     type: string;
     criteria: string;
     percentage: number;
+    seatsCount?: number | null;
+    minGpa?: number | null;
+    meritTier?: string | null;
   }[];
   college: {
     id: string;

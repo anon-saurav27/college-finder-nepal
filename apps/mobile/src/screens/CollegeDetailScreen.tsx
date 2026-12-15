@@ -42,13 +42,11 @@ export function CollegeDetailScreen({
   const [offeringQ, setOfferingQ] = useState('');
   const [offeringPage, setOfferingPage] = useState(1);
 
-  // Community: Reviews, Q&A & 1-to-1 Chat
-  const [communityTab, setCommunityTab] = useState<'reviews' | 'qa' | 'chat'>('reviews');
+  // Community: Reviews & Q&A
+  const [communityTab, setCommunityTab] = useState<'reviews' | 'qa'>('reviews');
   const [reviewSummary, setReviewSummary] = useState<any>(null);
   const [reviews, setReviews] = useState<any[]>([]);
   const [questions, setQuestions] = useState<any[]>([]);
-  const [chatMessages, setChatMessages] = useState<any[]>([]);
-  const [chatDraft, setChatDraft] = useState('');
   const [commMsg, setCommMsg] = useState<string | null>(null);
   const [commErr, setCommErr] = useState<string | null>(null);
 
@@ -74,21 +72,13 @@ export function CollegeDetailScreen({
           void Promise.all([
             client.getCollegeReviews(d.id).catch(() => null),
             client.getCollegeQuestions(d.id).catch(() => []),
-            client.currentUser
-              ? client.getCollegeInquiryThreads(d.id).catch(() => null)
-              : Promise.resolve(null),
-          ]).then(([revRes, qRes, chatRes]) => {
+          ]).then(([revRes, qRes]) => {
             if (!active) return;
             if (revRes) {
               setReviewSummary(revRes.summary || null);
               setReviews(Array.isArray(revRes.reviews) ? revRes.reviews : []);
             }
             if (Array.isArray(qRes)) setQuestions(qRes);
-            if (chatRes?.threads?.[0]?.messages) {
-              setChatMessages(chatRes.threads[0].messages);
-            } else {
-              setChatMessages([]);
-            }
           });
         }
       })
@@ -427,8 +417,7 @@ export function CollegeDetailScreen({
             [
               ['reviews', `Reviews (${reviews.length})`],
               ['qa', `Q&A (${questions.length})`],
-              ['chat', `Chat (${chatMessages.length})`],
-            ] as ['reviews' | 'qa' | 'chat', string][]
+            ] as ['reviews' | 'qa', string][]
           ).map(([key, label]) => (
             <TouchableOpacity
               key={key}
@@ -569,62 +558,6 @@ export function CollegeDetailScreen({
             >
               <Text style={styles.commSubmitText}>Ask Question</Text>
             </TouchableOpacity>
-          </View>
-        )}
-
-        {communityTab === 'chat' && (
-          <View style={styles.commSection}>
-            {!client.currentUser ? (
-              <Text style={styles.bodyText}>
-                Sign in with your Student account on the Profile tab to chat 1-to-1 with admissions counselors.
-              </Text>
-            ) : (
-              <>
-                {chatMessages.length === 0 ? (
-                  <Text style={styles.bodyText}>
-                    Start a private conversation with {detail.name} admissions.
-                  </Text>
-                ) : (
-                  chatMessages.map((msg: any) => (
-                    <View key={msg.id} style={styles.commItem}>
-                      <Text style={styles.commItemTitle}>{msg.senderName || 'Participant'}</Text>
-                      <Text style={styles.bodyText}>{msg.body}</Text>
-                    </View>
-                  ))
-                )}
-                <View style={styles.chatComposerRow}>
-                  <TextInput
-                    value={chatDraft}
-                    onChangeText={setChatDraft}
-                    placeholder="Message admissions counselor..."
-                    placeholderTextColor={MOBILE_THEME.colors.textMuted}
-                    style={[styles.formInput, { flex: 1 }]}
-                  />
-                  <TouchableOpacity
-                    style={styles.chatSendBtn}
-                    onPress={async () => {
-                      setCommMsg(null);
-                      setCommErr(null);
-                      try {
-                        await client.sendInquiryMessage(detail.id, { body: chatDraft });
-                        setChatDraft('');
-                        const refreshed = await client
-                          .getCollegeInquiryThreads(detail.id)
-                          .catch(() => null);
-                        if (refreshed?.threads?.[0]?.messages) {
-                          setChatMessages(refreshed.threads[0].messages);
-                        }
-                        setCommMsg('Message sent to admissions!');
-                      } catch (err: any) {
-                        setCommErr(err?.message || 'Message must be at least 2 characters.');
-                      }
-                    }}
-                  >
-                    <Ionicons name="send" size={16} color="#FFFFFF" />
-                  </TouchableOpacity>
-                </View>
-              </>
-            )}
           </View>
         )}
       </View>
@@ -846,13 +779,4 @@ const styles = StyleSheet.create({
   },
   commSubmitText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
   commOkText: { color: MOBILE_THEME.colors.success, fontSize: 12, fontWeight: '700' },
-  chatComposerRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  chatSendBtn: {
-    backgroundColor: MOBILE_THEME.colors.primary,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 });

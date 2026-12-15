@@ -96,18 +96,17 @@ export class ApplicationsService {
       throw new NotFoundException('College is not available for applications');
     }
 
-    // Prevent duplicate active applications (same user + collegeProgramId + preferredIntake)
+    // Prevent duplicate active applications per user + course (regardless of intake)
     const duplicate = this.prisma.state.applications.find(
       (a) =>
         !a.deletedAt &&
         a.userId === actor.sub &&
         a.collegeProgramId === cp.id &&
-        a.preferredIntake.toLowerCase() === validated.preferredIntake.toLowerCase() &&
         a.status !== ApplicationStatus.WITHDRAWN,
     );
     if (duplicate) {
       throw new ConflictException(
-        `You have already submitted an active application for this program (${validated.preferredIntake} intake).`,
+        `You have already applied for this course (Status: ${duplicate.status}, ${duplicate.preferredIntake} intake). You cannot submit multiple applications for the same course.`,
       );
     }
 
@@ -152,6 +151,7 @@ export class ApplicationsService {
       consentGiven: true,
       status: ApplicationStatus.SUBMITTED,
       collegeInternalNotes: null,
+      rejectionRemarks: null,
       deletedAt: null,
       createdAt: now,
       updatedAt: now,
@@ -215,7 +215,17 @@ export class ApplicationsService {
 
   private canReviewCollege(actor: AuthenticatedUser, collegeId: string): boolean {
     if (actor.role === UserRole.ADMIN) return true;
-    if (actor.role === UserRole.COLLEGE) return actor.collegeId === collegeId;
+    if (actor.role === UserRole.COLLEGE) {
+      return (
+        actor.collegeId === collegeId &&
+        this.prisma.state.colleges.some(
+          (c) =>
+            c.id === collegeId &&
+            !c.deletedAt &&
+            c.approvalStatus === ApprovalStatus.APPROVED,
+        )
+      );
+    }
     if (actor.role !== UserRole.UNIVERSITY || !actor.universityId) return false;
     return this.prisma.state.universities.some(u => u.id === actor.universityId && !u.deletedAt && u.approvalStatus === ApprovalStatus.APPROVED) &&
       this.prisma.state.colleges.some(c => c.id === collegeId && !c.deletedAt &&
@@ -282,8 +292,8 @@ export class ApplicationsService {
     if (!this.canReviewCollege(actor, cp.collegeId)) {
       throw new ForbiddenException('You do not manage admissions for this college.');
     }
-    if (actor.role === UserRole.COLLEGE && ![ApplicationStatus.UNDER_REVIEW, ApplicationStatus.ACCEPTED].includes(input.status)) {
-      throw new ForbiddenException('Colleges can review or approve their applications.');
+    if (actor.role === UserRole.COLLEGE && ![ApplicationStatus.UNDER_REVIEW, ApplicationStatus.ACCEPTED, ApplicationStatus.REJECTED].includes(input.status)) {
+      throw new ForbiddenException('Colleges can review, approve, or reject their applications.');
     }
     if (input.award && (actor.role !== UserRole.COLLEGE || actor.collegeId !== cp.collegeId)) {
       throw new ForbiddenException('Only the receiving college can assign an award.');
@@ -321,6 +331,11 @@ export class ApplicationsService {
     if (input.collegeInternalNotes !== undefined) {
       application.collegeInternalNotes = input.collegeInternalNotes;
     }
+    if (input.status === ApplicationStatus.REJECTED) {
+      application.rejectionRemarks = input.rejectionRemarks?.trim()
+        ? input.rejectionRemarks.trim()
+        : null;
+    }
     application.updatedAt = new Date();
 
     this.prisma.state.applicationStatusHistory.push({
@@ -329,7 +344,10 @@ export class ApplicationsService {
       fromStatus: prevStatus,
       toStatus: input.status,
       changedById: actor.sub,
-      note: input.collegeInternalNotes || `Status updated to ${input.status}`,
+      note:
+        input.rejectionRemarks?.trim() ||
+        input.collegeInternalNotes ||
+        `Status updated to ${input.status}`,
       createdAt: new Date(),
     });
 

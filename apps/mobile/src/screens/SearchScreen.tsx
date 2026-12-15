@@ -102,18 +102,20 @@ export function SearchScreen({
     targetPage = page,
     overrideQ?: string,
     overrideMode?: SearchEntityMode,
+    overrideMaxFee?: string,
   ) => {
     const generation = ++latest.current;
     setLoading(true);
     setError(null);
     const activeQ = overrideQ !== undefined ? overrideQ : q;
     const activeMode = overrideMode || searchMode;
+    const activeMaxFee = overrideMaxFee !== undefined ? overrideMaxFee : maxFee;
     try {
       const res =
         activeMode === 'colleges'
           ? await client.getColleges(targetPage, 10, activeQ.trim() || undefined, {
               cityId:city || undefined, districtId:district || undefined, provinceId:province || undefined, universityId:universityId || undefined, minFee:minFee ? Number(minFee) : undefined, course:course || undefined, institutionType:ownership,
-              level:level || undefined, maxFee:maxFee ? Number(maxFee) : undefined, accreditation:accreditation || undefined,
+              level:level || undefined, maxBudget:activeMaxFee ? Number(activeMaxFee) : undefined, accreditation:accreditation || undefined,
               hostelAvailable:hostelOnly || undefined,scholarshipAvailable:scholarshipOnly || undefined,
             })
           : activeMode === 'universities'
@@ -124,7 +126,7 @@ export function SearchScreen({
                 structureType: structureType || undefined,
                 hostelAvailable: hostelOnly ? true : undefined,
                 scholarshipAvailable: scholarshipOnly ? true : undefined,
-                maxFee: maxFee ? Number(maxFee) : undefined,
+                maxFee: activeMaxFee ? Number(activeMaxFee) : undefined,
                 accreditation: accreditation || undefined,
                 page: targetPage,
                 limit: 6,
@@ -235,6 +237,37 @@ export function SearchScreen({
           })}
         </View>
 
+        {searchMode !== 'universities' && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.budgetStrip}>
+            {(
+              [
+                ['', 'Any Budget'],
+                ['350000', '≤ 3.5L'],
+                ['600000', '≤ 6L'],
+                ['900000', '≤ 9L'],
+                ['1200000', '≤ 12L'],
+              ] as [string, string][]
+            ).map(([val, label]) => {
+              const active = maxFee === val;
+              return (
+                <TouchableOpacity
+                  key={label}
+                  style={[styles.budgetChip, active && styles.budgetChipActive]}
+                  onPress={() => {
+                    setMaxFee(val);
+                    setPage(1);
+                    void runSearch(1, undefined, undefined, val);
+                  }}
+                >
+                  <Text style={[styles.budgetChipText, active && styles.budgetChipTextActive]}>
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+
         {suggestions &&
           (suggestions.programs?.length > 0 ||
             suggestions.colleges?.length > 0 ||
@@ -312,6 +345,9 @@ export function SearchScreen({
                   <Text style={styles.cardTitle}>{item.program?.name}</Text>
                   <Text style={styles.cardMeta}>
                     {item.college?.name} • {item.university?.name}
+                    {item.college?.address || item.college?.cityName
+                      ? ` • ${item.college?.address || item.college?.cityName}`
+                      : ''}
                   </Text>
                   <Text style={styles.feeText}>
                     {formatFee(item.feeStructure?.totalEstimatedFee)}
@@ -504,7 +540,7 @@ export function SearchScreen({
                 ))}
               </View>
 
-              <Text style={styles.fieldLabel}>Max Total Fee (NPR)</Text>
+              <Text style={styles.fieldLabel}>Max Budget (NPR)</Text>
               <TextInput
                 value={maxFee}
                 onChangeText={setMaxFee}
@@ -598,6 +634,22 @@ const styles = StyleSheet.create({
   },
   modeText: { fontSize: 12, fontWeight: '700', color: MOBILE_THEME.colors.textMuted },
   modeTextActive: { color: '#FFFFFF' },
+  budgetStrip: { flexGrow: 0 },
+  budgetChip: {
+    marginRight: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 1,
+    borderColor: MOBILE_THEME.colors.accentBorder,
+  },
+  budgetChipActive: {
+    backgroundColor: MOBILE_THEME.colors.primary,
+    borderColor: MOBILE_THEME.colors.primary,
+  },
+  budgetChipText: { fontSize: 12, fontWeight: '700', color: MOBILE_THEME.colors.primary },
+  budgetChipTextActive: { color: '#FFFFFF' },
   entityFooter: {
     flexDirection: 'row',
     alignItems: 'center',

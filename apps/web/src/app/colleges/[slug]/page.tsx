@@ -112,7 +112,12 @@ export default async function CollegeDetailPage({params}: Props) {
 
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 px-6 py-4 text-xs text-slate-600 sm:px-8 dark:text-slate-300">
           <span className="flex items-center gap-1.5">
-            <MapPin className="h-3.5 w-3.5 text-blue-600" /> {col.address}, {col.provinceName}
+            <MapPin className="h-3.5 w-3.5 text-blue-600" />{' '}
+            {col.address}
+            {col.provinceName &&
+            !String(col.address || '').toLowerCase().includes(String(col.provinceName).toLowerCase())
+              ? `, ${col.provinceName}`
+              : ''}
           </span>
           <span className="flex items-center gap-1.5">
             <Mail className="h-3.5 w-3.5 text-blue-600" /> {col.contactEmail}
@@ -203,14 +208,22 @@ export default async function CollegeDetailPage({params}: Props) {
                 {col.address}, {col.provinceName}
               </p>
             </div>
-            <a
-              href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`}
-              target="_blank"
-              rel="noreferrer"
-              className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-slate-800"
-            >
-              Open in Google Maps
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href={`/map?college=${encodeURIComponent(col.slug)}`}
+                className="rounded-xl bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-600"
+              >
+                View on Campus Map
+              </Link>
+              <a
+                href={`https://www.google.com/maps/search/?api=1&query=${lat},${lng}`}
+                target="_blank"
+                rel="noreferrer"
+                className="rounded-xl border border-slate-200 px-3.5 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-50 dark:border-slate-700 dark:text-blue-400 dark:hover:bg-slate-800"
+              >
+                Open in Google Maps
+              </a>
+            </div>
           </div>
           <iframe
             title={`${col.name} location map`}
@@ -223,7 +236,7 @@ export default async function CollegeDetailPage({params}: Props) {
 
       {!!col.faqs?.length && <section className="panel"><h2 className="font-serif text-2xl">Frequently asked questions</h2>{col.faqs.map((f:{id:string;question:string;answer:string}) => <details key={f.id} className="border-b py-3"><summary className="cursor-pointer font-semibold">{f.question}</summary><p className="py-2">{f.answer}</p></details>)}</section>}
       {!!similar.length && <section><h2 className="mb-3 font-serif text-2xl">Other colleges affiliated to {uni.name}</h2><div className="grid gap-3 sm:grid-cols-3">{similar.map((c:{id:string;name:string;slug:string}) => <Link key={c.id} className="panel font-semibold" href={'/colleges/'+c.slug}>{c.name}</Link>)}</div></section>}
-      {/* Student Reviews, Q&A & Counseling Chat */}
+      {/* Student Reviews & Q&A */}
       <CollegeEngagementHub
         collegeId={col.id}
         collegeName={col.name}

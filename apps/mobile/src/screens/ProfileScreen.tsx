@@ -44,20 +44,17 @@ export function ProfileScreen({
   const [profStream, setProfStream] = useState<StreamOption>('Science');
   const [profSchool, setProfSchool] = useState('');
   const [profYear, setProfYear] = useState('');
-  const [myInquiries, setMyInquiries] = useState<any[]>([]);
 
   useEffect(() => {
     if (!client.currentUser) {
-      setMyInquiries([]);
       return;
     }
     let active = true;
     setProfLoading(true);
-    Promise.all([
-      client.getStudentProfile().catch(() => null),
-      client.getMyInquiries().catch(() => []),
-    ])
-      .then(([p, inqList]) => {
+    client
+      .getStudentProfile()
+      .catch(() => null)
+      .then((p) => {
         if (!active) return;
         if (p) {
           setProfPhone(p.phone || '');
@@ -68,9 +65,6 @@ export function ProfileScreen({
           }
           setProfSchool(p.previousInstitution || '');
           setProfYear(p.passingYear != null ? String(p.passingYear) : '');
-        }
-        if (Array.isArray(inqList)) {
-          setMyInquiries(inqList);
         }
       })
       .finally(() => {
@@ -257,45 +251,6 @@ export function ProfileScreen({
                   </Text>
                 </TouchableOpacity>
               </>
-            )}
-          </View>
-
-          <View style={styles.card}>
-            <View style={styles.sectionHeader}>
-              <Ionicons name="chatbubbles-outline" size={18} color={MOBILE_THEME.colors.primary} />
-              <Text style={styles.title}>My Counseling Threads ({myInquiries.length})</Text>
-            </View>
-            {myInquiries.length === 0 ? (
-              <Text style={styles.muted}>
-                Message any college admissions counselor directly from the Chat tab on a college profile.
-              </Text>
-            ) : (
-              myInquiries.map((thread) => {
-                const lastMsg = thread.messages?.[thread.messages.length - 1];
-                return (
-                  <TouchableOpacity
-                    key={thread.collegeId}
-                    style={styles.visitItem}
-                    onPress={() => onOpenCollege?.(thread.collegeSlug || thread.collegeId)}
-                  >
-                    <View style={styles.visitTopRow}>
-                      <Text style={styles.visitCollege} numberOfLines={1}>
-                        {thread.collegeName}
-                      </Text>
-                      <Ionicons
-                        name="chevron-forward"
-                        size={15}
-                        color={MOBILE_THEME.colors.primary}
-                      />
-                    </View>
-                    {lastMsg && (
-                      <Text style={styles.muted} numberOfLines={2}>
-                        {lastMsg.senderName}: {lastMsg.body}
-                      </Text>
-                    )}
-                  </TouchableOpacity>
-                );
-              })
             )}
           </View>
         </>

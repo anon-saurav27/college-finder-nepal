@@ -21,6 +21,13 @@ export interface AuthSession {
     status: string;
     universityId?: string | null;
     collegeId?: string | null;
+    institutionDeleted?: boolean;
+    deletedInstitutionType?: 'UNIVERSITY' | 'COLLEGE' | null;
+    deletedInstitutionId?: string | null;
+    deletedInstitutionName?: string | null;
+    deletedAt?: string | null;
+    restoreRequested?: boolean;
+    restoreRequestedAt?: string | null;
   };
   accessToken: string;
 }
@@ -48,6 +55,7 @@ export interface SubmittedApplicationItem {
   documentNames: string[];
   documents?: ApplicationDocLink[];
   collegeInternalNotes?: string | null;
+  rejectionRemarks?: string | null;
   createdAt: string;
 }
 
@@ -67,7 +75,9 @@ interface AppContextValue {
   setSession: (s: AuthSession | null) => void;
   logout: () => Promise<void>;
   favorites: string[];
-  toggleFavorite: (collegeProgramId: string) => void;
+  favoritesVersion: number;
+  refreshFavorites: () => Promise<void>;
+  toggleFavorite: (collegeProgramId: string) => Promise<void>;
   compareIds: string[];
   toggleCompare: (collegeProgramId: string) => { ok: boolean; reason?: string };
   clearCompare: () => void;
@@ -79,6 +89,7 @@ interface AppContextValue {
     status: SubmittedApplicationItem['status'],
     notes?: string,
     award?: AdmissionAward,
+    rejectionRemarks?: string,
   ) => Promise<ActionResult>;
   deleteApplicationLocal: (id: string) => Promise<ActionResult>;
 }
@@ -113,6 +124,7 @@ export function mapApiApplication(a: any): SubmittedApplicationItem {
     documentNames: docs.map((d) => d.originalName),
     documents: docs,
     collegeInternalNotes: a.collegeInternalNotes ?? null,
+    rejectionRemarks: a.rejectionRemarks ?? null,
     award: a.award ?? null,
     createdAt: a.createdAt || new Date().toISOString(),
   };
@@ -124,6 +136,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [darkMode, setDarkMode] = useState(false);
   const [session, setSessionState] = useState<AuthSession | null>(null);
   const [favorites, setFavorites] = useState<string[]>([]);
+  const [favoritesVersion, setFavoritesVersion] = useState(0);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const [applications, setApplications] = useState<SubmittedApplicationItem[]>([]);
 
@@ -189,24 +202,95 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [session]);
 
+  const refreshFavorites = useCallback(async () => {
+    if (!session?.accessToken || session.accessToken === 'demo-jwt-token') return;
+    const tokenSnapshot = session.accessToken;
+    try {
+      const rows = await readPagedRows(`${API_BASE_URL}/favorites?limit=50`, {
+        headers: { Authorization: `Bearer ${tokenSnapshot}` },
+        cache: 'no-store',
+      });
+      if (tokenSnapshot !== activeToken.current) return;
+      const ids = rows.map((f: any) => f.collegeProgramId).filter(Boolean);
+      setFavorites(ids);
+      try {
+        localStorage.setItem('cn_favorites', JSON.stringify(ids));
+      } catch {}
+      setFavoritesVersion((v) => v + 1);
+    } catch {
+      // Ignore transient network errors
+    }
+  }, [session?.accessToken]);
+
   useEffect(() => {
     if (!session?.accessToken || session.accessToken === 'demo-jwt-token') return;
+    const tokenSnapshot = session.accessToken;
+    let cancelled = false;
 
-    readPagedRows(`${API_BASE_URL}/favorites?limit=50`, {
-      headers: { Authorization: `Bearer ${session.accessToken}` },
-      cache: 'no-store',
-    })
-      .then((rows) => {
-        if (session.accessToken !== activeToken.current) return;
-        const ids = rows.map((f: any) => f.collegeProgramId).filter(Boolean);
-        setFavorites(ids);
-        try {
-          localStorage.setItem('cn_favorites', JSON.stringify(ids));
-        } catch {}
-      })
-      .catch(() => {});
+    const syncFavoritesOnLogin = async () => {
+      let localIds: string[] = [];
+      try {
+        const raw = localStorage.getItem('cn_favorites');
+        const parsed = raw ? JSON.parse(raw) : [];
+        if (Array.isArray(parsed)) {
+          localIds = parsed.filter(
+            (id): id is string =>
+              typeof id === 'string' &&
+              /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id),
+          );
+        }
+      } catch {}
 
+      try {
+        const rows = await readPagedRows(`${API_BASE_URL}/favorites?limit=50`, {
+          headers: { Authorization: `Bearer ${tokenSnapshot}` },
+          cache: 'no-store',
+        });
+        if (cancelled || tokenSnapshot !== activeToken.current) return;
+
+        const serverIds = new Set<string>(
+          rows.map((f: any) => f.collegeProgramId).filter(Boolean),
+        );
+        const missingLocal = localIds.filter((id) => !serverIds.has(id));
+
+        if (missingLocal.length > 0) {
+          await Promise.all(
+            missingLocal.map((id) =>
+              fetch(`${API_BASE_URL}/favorites/${id}`, {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${tokenSnapshot}` },
+              }).catch(() => undefined),
+            ),
+          );
+          if (cancelled || tokenSnapshot !== activeToken.current) return;
+          const syncedRows = await readPagedRows(`${API_BASE_URL}/favorites?limit=50`, {
+            headers: { Authorization: `Bearer ${tokenSnapshot}` },
+            cache: 'no-store',
+          });
+          if (cancelled || tokenSnapshot !== activeToken.current) return;
+          const finalIds = syncedRows.map((f: any) => f.collegeProgramId).filter(Boolean);
+          setFavorites(finalIds);
+          try {
+            localStorage.setItem('cn_favorites', JSON.stringify(finalIds));
+          } catch {}
+        } else {
+          const finalIds = Array.from(serverIds);
+          setFavorites(finalIds);
+          try {
+            localStorage.setItem('cn_favorites', JSON.stringify(finalIds));
+          } catch {}
+        }
+        setFavoritesVersion((v) => v + 1);
+      } catch {
+        // Ignore transient network errors
+      }
+    };
+
+    void syncFavoritesOnLogin();
     void refreshApplications();
+    return () => {
+      cancelled = true;
+    };
   }, [session, refreshApplications]);
 
   const setSession = useCallback((s: AuthSession | null) => {
@@ -252,12 +336,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const toggleFavorite = useCallback(
-    (collegeProgramId: string) => {
+    async (collegeProgramId: string) => {
       const isRemoving = favorites.includes(collegeProgramId);
       setFavorites((prev) => {
-        const next = prev.includes(collegeProgramId)
+        const next = isRemoving
           ? prev.filter((id) => id !== collegeProgramId)
-          : [...prev, collegeProgramId];
+          : prev.includes(collegeProgramId)
+            ? prev
+            : [...prev, collegeProgramId];
         try {
           localStorage.setItem('cn_favorites', JSON.stringify(next));
         } catch {}
@@ -265,10 +351,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       });
 
       if (session?.accessToken && session.accessToken !== 'demo-jwt-token') {
-        fetch(`${API_BASE_URL}/favorites/${collegeProgramId}`, {
-          method: isRemoving ? 'DELETE' : 'POST',
-          headers: { Authorization: `Bearer ${session.accessToken}` },
-        }).catch(() => {});
+        try {
+          const res = await fetch(`${API_BASE_URL}/favorites/${collegeProgramId}`, {
+            method: isRemoving ? 'DELETE' : 'POST',
+            headers: { Authorization: `Bearer ${session.accessToken}` },
+          });
+          const acceptable = res.ok || (isRemoving ? res.status === 404 : res.status === 409);
+          if (!acceptable) {
+            setFavorites((prev) => {
+              const reverted = isRemoving
+                ? prev.includes(collegeProgramId)
+                  ? prev
+                  : [...prev, collegeProgramId]
+                : prev.filter((id) => id !== collegeProgramId);
+              try {
+                localStorage.setItem('cn_favorites', JSON.stringify(reverted));
+              } catch {}
+              return reverted;
+            });
+            return;
+          }
+          setFavoritesVersion((v) => v + 1);
+        } catch {
+          setFavorites((prev) => {
+            const reverted = isRemoving
+              ? prev.includes(collegeProgramId)
+                ? prev
+                : [...prev, collegeProgramId]
+              : prev.filter((id) => id !== collegeProgramId);
+            try {
+              localStorage.setItem('cn_favorites', JSON.stringify(reverted));
+            } catch {}
+            return reverted;
+          });
+        }
       }
     },
     [favorites, session?.accessToken],
@@ -304,6 +420,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       status: SubmittedApplicationItem['status'],
       notes?: string,
       award?: AdmissionAward,
+      rejectionRemarks?: string,
     ): Promise<ActionResult> => {
       if (session?.accessToken && session.accessToken !== 'demo-jwt-token') {
         try {
@@ -323,6 +440,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                     status,
                     ...(award ? { award: { scholarshipPct: award.scholarshipPct, feeWaiver: award.feeWaiver }, expectedPayable: award.payable } : {}),
                     ...(notes !== undefined ? { collegeInternalNotes: notes } : {}),
+                    ...(rejectionRemarks?.trim() ? { rejectionRemarks: rejectionRemarks.trim() } : {}),
                   }),
                 });
 
@@ -333,8 +451,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         } catch (e: any) {
           return { ok: false, error: e?.message || 'Network error while updating application' };
         }
-      } else if (status === 'ACCEPTED') {
-        return { ok: false, error: 'Sign in with your college account to approve an application.' };
+      } else if (status === 'ACCEPTED' || status === 'REJECTED') {
+        return { ok: false, error: 'Sign in with your college account to update application decisions.' };
       }
 
       setApplications((prev) => {
@@ -344,6 +462,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
                 ...a,
                 status,
                 ...(notes !== undefined ? { collegeInternalNotes: notes } : {}),
+                ...(status === 'REJECTED'
+                  ? { rejectionRemarks: rejectionRemarks?.trim() || null }
+                  : {}),
               }
             : a,
         );
@@ -397,6 +518,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSession,
       logout,
       favorites,
+      favoritesVersion,
+      refreshFavorites,
       toggleFavorite,
       compareIds,
       toggleCompare,
@@ -417,6 +540,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setSession,
       logout,
       favorites,
+      favoritesVersion,
+      refreshFavorites,
       toggleFavorite,
       compareIds,
       toggleCompare,

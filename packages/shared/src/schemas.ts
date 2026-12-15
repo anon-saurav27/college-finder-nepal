@@ -99,6 +99,9 @@ export const paginationQuerySchema = z.object({
   sortOrder: z.enum(['asc', 'desc']).default('asc'),
 });
 
+export const SCHOLARSHIP_MERIT_TIERS = ['any', 'pass', 'top25', 'top10'] as const;
+export type ScholarshipMeritTier = (typeof SCHOLARSHIP_MERIT_TIERS)[number];
+
 export const scholarshipEstimateSchema = z.object({
   gpa: z.coerce.number().min(2).max(4),
   entranceTier: z.enum(['top10', 'top25', 'pass']),
@@ -106,6 +109,20 @@ export const scholarshipEstimateSchema = z.object({
   includeHostel: z.enum(['true', 'false']).transform(value => value === 'true'),
 });
 export type ScholarshipEstimateInput = z.infer<typeof scholarshipEstimateSchema>;
+
+export interface EvaluatedScholarshipTier {
+  id: string;
+  title: string;
+  type: string;
+  criteria: string;
+  percentage: number;
+  seatsCount: number | null;
+  minGpa: number | null;
+  meritTier: ScholarshipMeritTier | null;
+  eligible: boolean;
+  reason: string;
+}
+
 export interface ScholarshipEstimate {
   maxOfferedPct: number;
   appliedPct: number;
@@ -114,6 +131,10 @@ export interface ScholarshipEstimate {
   hostelTotal: number;
   allInTotal: number;
   annualAverage: number;
+  mode: 'college_rules' | 'standard_estimate';
+  totalScholarshipSeats: number;
+  matchedScholarship: EvaluatedScholarshipTier | null;
+  evaluatedTiers: EvaluatedScholarshipTier[];
 }
 
 export const searchFilterQuerySchema = paginationQuerySchema.extend({
@@ -136,6 +157,7 @@ export const searchFilterQuerySchema = paginationQuerySchema.extend({
   durationYears: z.coerce.number().min(0.5).max(10).optional(),
   accreditation: z.string().trim().max(80).optional(),
   province: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(80).optional(),
   city: z.string().trim().max(80).optional(),
 });
 
@@ -151,11 +173,13 @@ export const collegeListQuerySchema = paginationQuerySchema.extend({
   institutionType: z.enum(['Public', 'Private', 'Community']).optional(),
   minFee: z.coerce.number().finite().nonnegative().optional(),
   maxFee: z.coerce.number().finite().nonnegative().optional(),
+  maxBudget: z.coerce.number().finite().nonnegative().optional(),
   universityId: z.string().uuid().optional(),
   provinceId: z.string().uuid().optional(),
   districtId: z.string().uuid().optional(),
   cityId: z.string().uuid().optional(),
   province: z.string().trim().max(80).optional(),
+  district: z.string().trim().max(80).optional(),
   city: z.string().trim().max(80).optional(),
   accreditation: z.string().trim().max(80).optional(),
   scholarshipAvailable: z
@@ -299,6 +323,9 @@ export const scholarshipSchema = z.object({
   type: z.string().trim().min(2).max(100),
   criteria: z.string().trim().min(2).max(2000),
   percentage: z.coerce.number().min(0).max(100),
+  seatsCount: z.coerce.number().int().min(1).max(2000).optional().nullable(),
+  minGpa: z.coerce.number().min(0).max(4.0).optional().nullable(),
+  meritTier: z.enum(SCHOLARSHIP_MERIT_TIERS).optional().nullable(),
   deadline: z.string().datetime().optional().nullable(),
 });
 
@@ -359,6 +386,7 @@ export const updateApplicationStatusSchema = z.object({
     ApplicationStatus.REJECTED,
   ]),
   collegeInternalNotes: z.string().trim().max(3000).optional(),
+  rejectionRemarks: z.string().trim().max(1500).optional().nullable(),
   award: admissionAwardInputSchema.optional(),
   expectedPayable: z.number().finite().nonnegative().optional(),
 });

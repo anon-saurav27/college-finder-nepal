@@ -124,6 +124,27 @@ describe('Phase 5: Application Flow ("Apply Here"), Secure Uploads, Signed URLs 
         consentGiven: true,
       });
     expect(dupRes.status).toBe(409);
+
+    // Prevent duplicate application for same user + collegeProgram even on a different intake -> 409 Conflict
+    const diffIntakeDup = await request(app.getHttpServer())
+      .post('/api/v1/applications')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .send({
+        collegeProgramId: sxcBitOfferingId,
+        preferredIntake: 'Spring 2027',
+        fullName: 'Aarav Sharma',
+        email: 'aarav.sharma@student.edu.np',
+        phone: '+977-9841234567',
+        dateOfBirth: '2005-04-15',
+        gender: 'Male',
+        address: 'Baneshwor, Kathmandu',
+        gpaOrPercentage: 3.65,
+        previousInstitution: 'Trinity International College',
+        passingYear: 2025,
+        consentGiven: true,
+      });
+    expect(diffIntakeDup.status).toBe(409);
+    expect(String(diffIntakeDup.body?.message || '')).toMatch(/already applied for this course/i);
   });
 
   it('allows College to view its inbox, blocks cross-college IDOR, updates status, and shows the decision only to the applicant', async () => {
@@ -237,6 +258,82 @@ describe('Phase 5: Application Flow ("Apply Here"), Secure Uploads, Signed URLs 
       .delete(`/api/v1/applications/${appId}`)
       .set('Authorization', `Bearer ${studentToken}`);
     expect(deleteRes.status).toBe(200);
+  });
+
+  it('rejects applications with or without optional remarks while keeping internal notes private', async () => {
+    const otherStudent = await request(app.getHttpServer())
+      .post('/api/v1/auth/login/user')
+      .send({ email: 'user2@gmail.com', password: 'user2@123' })
+      .expect(200);
+
+    const firstApp = await request(app.getHttpServer())
+      .post('/api/v1/applications')
+      .set('Authorization', `Bearer ${studentToken}`)
+      .send({
+        collegeProgramId: sxcBitOfferingId,
+        preferredIntake: 'September 2026',
+        fullName: 'Aarav Sharma',
+        email: 'aarav.sharma@student.edu.np',
+        phone: '+977-9841234567',
+        dateOfBirth: '2005-04-15',
+        gender: 'Male',
+        address: 'Baneshwor, Kathmandu',
+        gpaOrPercentage: 3.1,
+        previousInstitution: 'Trinity International College',
+        passingYear: 2025,
+        consentGiven: true,
+      })
+      .expect(201);
+
+    const noRemarksReject = await request(app.getHttpServer())
+      .patch(`/api/v1/applications/${firstApp.body.id}/status`)
+      .set('Authorization', `Bearer ${sxcCollegeToken}`)
+      .send({ status: ApplicationStatus.REJECTED })
+      .expect(200);
+    expect(noRemarksReject.body.status).toBe(ApplicationStatus.REJECTED);
+    expect(noRemarksReject.body.rejectionRemarks).toBeNull();
+
+    const secondApp = await request(app.getHttpServer())
+      .post('/api/v1/applications')
+      .set('Authorization', `Bearer ${otherStudent.body.accessToken}`)
+      .send({
+        collegeProgramId: sxcBitOfferingId,
+        preferredIntake: 'September 2026',
+        fullName: 'Student Two',
+        email: 'user2@gmail.com',
+        phone: '+977-9841234568',
+        dateOfBirth: '2005-06-12',
+        gender: 'Female',
+        address: 'Patan, Lalitpur',
+        gpaOrPercentage: 2.9,
+        previousInstitution: 'Little Angels',
+        passingYear: 2025,
+        consentGiven: true,
+      })
+      .expect(201);
+
+    const withRemarksReject = await request(app.getHttpServer())
+      .patch(`/api/v1/applications/${secondApp.body.id}/status`)
+      .set('Authorization', `Bearer ${sxcCollegeToken}`)
+      .send({
+        status: ApplicationStatus.REJECTED,
+        rejectionRemarks: 'Minimum entrance cutoff not met for this intake.',
+        collegeInternalNotes: 'Internal panel score 41/100',
+      })
+      .expect(200);
+    expect(withRemarksReject.body.status).toBe(ApplicationStatus.REJECTED);
+    expect(withRemarksReject.body.rejectionRemarks).toBe(
+      'Minimum entrance cutoff not met for this intake.',
+    );
+
+    const studentInbox = await request(app.getHttpServer())
+      .get('/api/v1/applications/my')
+      .set('Authorization', `Bearer ${otherStudent.body.accessToken}`)
+      .expect(200);
+    expect(studentInbox.body.data[0].rejectionRemarks).toBe(
+      'Minimum entrance cutoff not met for this intake.',
+    );
+    expect(studentInbox.body.data[0].collegeInternalNotes).toBeUndefined();
   });
 });
 

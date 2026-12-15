@@ -1,12 +1,13 @@
 'use client';
 
 import { readPagedRows } from '@/lib/api-data';
-import { StudentCollegeLists } from '@/components/CollegeLibrary';
+import { StudentCollegeLists, useCollegeLibrary } from '@/components/CollegeLibrary';
 import { AwardSummary } from '@/components/AdmissionAward';
 
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
+  Building2,
   Heart,
   FileCheck2,
   Trash2,
@@ -16,7 +17,6 @@ import {
   KeyRound,
   RefreshCw,
   BellRing,
-  MessageSquare,
   Search,
 } from 'lucide-react';
 import {
@@ -39,12 +39,15 @@ export default function StudentDashboardPage() {
   const {
     session,
     favorites,
+    favoritesVersion,
+    refreshFavorites,
     toggleFavorite,
     applications,
     refreshApplications,
     updateApplicationStatusLocal,
     deleteApplicationLocal,
   } = useApp();
+  const { rows: collegeRows, update: updateCollegeActivity } = useCollegeLibrary();
 
   const [savedOfferings, setSavedOfferings] = useState<OfferingItem[]>(() =>
     FALLBACK_OFFERINGS.filter((o) => favorites.includes(o.id)),
@@ -57,7 +60,7 @@ export default function StudentDashboardPage() {
   const [pwMsg, setPwMsg] = useState<string | null>(null);
   const [pwErr, setPwErr] = useState<string | null>(null);
 
-  // Common Application Profile, Inquiries
+  // Common Application Profile
   const [profPhone, setProfPhone] = useState('');
   const [profDob, setProfDob] = useState('');
   const [profGender, setProfGender] = useState<'Male' | 'Female' | 'Other' | 'Prefer not to say'>('Male');
@@ -73,8 +76,6 @@ export default function StudentDashboardPage() {
   const [profCitizenship, setProfCitizenship] = useState('');
   const [profMsg, setProfMsg] = useState<string | null>(null);
   const [profErr, setProfErr] = useState<string | null>(null);
-
-  const [myInquiries, setMyInquiries] = useState<any[]>([]);
 
   // Applications & Saved Courses search/pagination
   const [appQ, setAppQ] = useState('');
@@ -126,11 +127,8 @@ export default function StudentDashboardPage() {
         setSavedOfferings(FALLBACK_OFFERINGS.filter((o) => favorites.includes(o.id)));
       });
 
-    Promise.all([
-      fetch(`${API_BASE_URL}/hub/student-profile`, { headers, cache: 'no-store' }),
-      fetch(`${API_BASE_URL}/community/inquiries/me`, { headers, cache: 'no-store' }),
-    ])
-      .then(async ([pRes, iRes]) => {
+    fetch(`${API_BASE_URL}/hub/student-profile`, { headers, cache: 'no-store' })
+      .then(async (pRes) => {
         if (pRes.ok) {
           const p = await pRes.json();
           setProfPhone(p.phone || '');
@@ -147,13 +145,9 @@ export default function StudentDashboardPage() {
           setProfEntranceScore(p.entranceScore || '');
           setProfCitizenship(p.citizenshipNo || '');
         }
-        if (iRes.ok) {
-          const inq = await iRes.json();
-          if (Array.isArray(inq)) setMyInquiries(inq);
-        }
       })
       .catch(() => undefined);
-  }, [session, favorites, refreshApplications]);
+  }, [session, favoritesVersion, refreshApplications]);
 
   const handleSaveCommonProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -312,6 +306,17 @@ export default function StudentDashboardPage() {
     });
   }, [savedOfferings, savedQ]);
 
+  const savedColleges = useMemo(
+    () => collegeRows.filter((r) => r.saved),
+    [collegeRows],
+  );
+
+  const filteredSavedColleges = useMemo(() => {
+    const q = savedQ.trim().toLowerCase();
+    if (!q) return savedColleges;
+    return savedColleges.filter((c) => c.name.toLowerCase().includes(q));
+  }, [savedColleges, savedQ]);
+
   const savedTotalPages = Math.max(1, Math.ceil(filteredSaved.length / savedLimit));
   const pagedSaved = useMemo(
     () => filteredSaved.slice((savedPage - 1) * savedLimit, savedPage * savedLimit),
@@ -364,7 +369,10 @@ export default function StudentDashboardPage() {
         </div>
         <button
           type="button"
-          onClick={() => void refreshApplications()}
+          onClick={() => {
+            void refreshApplications();
+            void refreshFavorites();
+          }}
           className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
         >
           <RefreshCw className="h-3.5 w-3.5" /> Refresh updates
@@ -482,6 +490,11 @@ export default function StudentDashboardPage() {
                     Course details
                   </Link>
                   {app.award && <AwardSummary award={app.award} />}
+                  {app.status === 'REJECTED' && app.rejectionRemarks && (
+                    <div className="mt-2 rounded-lg border border-red-200 bg-red-50/70 px-3 py-1.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+                      <strong>Rejection remarks:</strong> {app.rejectionRemarks}
+                    </div>
+                  )}
                   {app.documents && app.documents.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-2">
                       {app.documents.map((doc) => (
@@ -545,80 +558,145 @@ export default function StudentDashboardPage() {
         />
       </section>
 
-      {/* Saved Favourites */}
+      {/* Saved Colleges & Programs */}
       <section className="rounded-xl border border-blue-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
           <div className="flex items-center gap-2">
             <Heart className="h-5 w-5 text-blue-600" />
             <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-              Saved / Shortlisted Programs ({filteredSaved.length})
+              Saved Colleges &amp; Programs ({filteredSavedColleges.length + filteredSaved.length})
             </h2>
           </div>
 
-          <div className="relative min-w-[200px]">
+          <div className="relative min-w-[240px]">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="search"
               value={savedQ}
               onChange={(e) => setSavedQ(e.target.value)}
-              placeholder="Search saved programs..."
-              aria-label="Search saved programs"
+              placeholder="Search saved colleges & programs..."
+              aria-label="Search saved colleges and programs"
               className="w-full rounded-xl border border-slate-300 py-1.5 pl-9 pr-3 text-xs dark:border-slate-700 dark:bg-slate-800"
             />
           </div>
         </div>
 
-        {pagedSaved.length === 0 ? (
-          <p className="mt-4 text-sm text-slate-500">
-            {savedOfferings.length === 0
-              ? 'No saved courses yet. Click the heart icon on any course card to shortlist it.'
-              : 'No saved programs match your search.'}
-          </p>
+        {filteredSavedColleges.length === 0 && pagedSaved.length === 0 ? (
+          <div className="mt-4 space-y-2 text-sm text-slate-500">
+            <p>
+              {savedColleges.length === 0 && savedOfferings.length === 0
+                ? 'No saved colleges or courses yet. Click Save on any college or heart any course card to shortlist it.'
+                : 'No saved colleges or programs match your search.'}
+            </p>
+            <div className="flex flex-wrap gap-3 text-xs font-semibold">
+              <Link href="/search" className="text-blue-700 hover:underline dark:text-blue-400">
+                Browse Courses →
+              </Link>
+              <Link href="/colleges" className="text-blue-700 hover:underline dark:text-blue-400">
+                Browse Colleges →
+              </Link>
+            </div>
+          </div>
         ) : (
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-            {pagedSaved.map((item) => (
-              <div
-                key={item.id}
-                className="flex items-center justify-between rounded-xl border border-slate-200 p-4 dark:border-slate-800"
-              >
-                <div>
-                  <h3 className="font-bold text-slate-900 dark:text-white">{item.program.name}</h3>
-                  <p className="text-xs text-slate-500">
-                    {item.college.name} • {formatNpr(item.feeStructure.totalEstimatedFee)}
-                  </p>
+          <div className="mt-5 space-y-6">
+            {pagedSaved.length > 0 && (
+              <div>
+                <h3 className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <Heart className="h-3.5 w-3.5 text-blue-600" />
+                  Saved Courses / Programs ({filteredSaved.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {pagedSaved.map((item) => (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="truncate font-bold text-slate-900 dark:text-white">
+                          {item.program.name}
+                        </h4>
+                        <p className="truncate text-xs text-slate-500">
+                          {item.college.name} • {formatNpr(item.feeStructure.totalEstimatedFee)}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Link
+                          href={`/offerings/${item.id}`}
+                          className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+                        >
+                          View &amp; Apply
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => void toggleFavorite(item.id)}
+                          className="text-xs font-semibold text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex items-center gap-2">
-                  <Link
-                    href={`/offerings/${item.id}`}
-                    className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white"
-                  >
-                    Apply
-                  </Link>
-                  <button
-                    type="button"
-                    onClick={() => toggleFavorite(item.id)}
-                    className="text-xs text-red-600 hover:underline"
-                  >
-                    Remove
-                  </button>
+                <PaginationBar
+                  page={savedPage}
+                  totalPages={savedTotalPages}
+                  total={filteredSaved.length}
+                  limit={savedLimit}
+                  pageSizeOptions={[6, 12, 24]}
+                  onPageChange={setSavedPage}
+                  onLimitChange={(l) => {
+                    setSavedLimit(l);
+                    setSavedPage(1);
+                  }}
+                />
+              </div>
+            )}
+
+            {filteredSavedColleges.length > 0 && (
+              <div>
+                <h3 className="mb-3 flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-500">
+                  <Building2 className="h-3.5 w-3.5 text-blue-600" />
+                  Saved Colleges ({filteredSavedColleges.length})
+                </h3>
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  {filteredSavedColleges.map((col) => (
+                    <div
+                      key={col.collegeId}
+                      className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 p-4 dark:border-slate-800"
+                    >
+                      <div className="min-w-0">
+                        <h4 className="truncate font-bold text-slate-900 dark:text-white">
+                          {col.name}
+                        </h4>
+                        <p className="text-xs text-slate-500">Saved college shortlist</p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <Link
+                          href={`/colleges/${col.slug}`}
+                          className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+                        >
+                          View College
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void updateCollegeActivity(
+                              { id: col.collegeId, name: col.name, slug: col.slug },
+                              { saved: false },
+                            )
+                          }
+                          className="text-xs font-semibold text-red-600 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            ))}
+            )}
           </div>
         )}
-
-        <PaginationBar
-          page={savedPage}
-          totalPages={savedTotalPages}
-          total={filteredSaved.length}
-          limit={savedLimit}
-          pageSizeOptions={[6, 12, 24]}
-          onPageChange={setSavedPage}
-          onLimitChange={(l) => {
-            setSavedLimit(l);
-            setSavedPage(1);
-          }}
-        />
       </section>
 
       <details className="panel">
@@ -760,40 +838,7 @@ export default function StudentDashboardPage() {
         </form>
       </details>
 
-      {/* Counseling Threads */}
       <StudentCollegeLists />
-      <div className="grid grid-cols-1 gap-6">
-
-        <section className="rounded-xl border border-blue-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2 border-b border-slate-100 pb-3 dark:border-slate-800">
-            <MessageSquare className="h-4 w-4 text-blue-600" />
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
-              Counseling Threads ({myInquiries.length})
-            </h2>
-          </div>
-          {myInquiries.length === 0 ? (
-            <p className="mt-3 text-xs text-slate-500">
-              Start an inquiry chat from any College detail page.
-            </p>
-          ) : (
-            <div className="mt-3 space-y-2.5">
-              {myInquiries.map((t) => (
-                <div key={t.collegeId} className="rounded-xl border border-slate-100 p-3 text-xs dark:border-slate-800">
-                  <Link
-                    href={`/colleges/${t.collegeSlug}#college-engagement`}
-                    className="font-bold text-blue-700 hover:underline dark:text-blue-400"
-                  >
-                    {t.collegeName}
-                  </Link>
-                  <p className="mt-1 line-clamp-2 text-slate-600 dark:text-slate-300">
-                    {t.messages[t.messages.length - 1]?.body}
-                  </p>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
 
       {/* Change Password */}
       <section className="rounded-xl border border-blue-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">

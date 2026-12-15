@@ -49,7 +49,7 @@ export class FavoritesService {
     };
   }
 
-  addFavorite(userId: string, collegeProgramId: string) {
+  async addFavorite(userId: string, collegeProgramId: string) {
     const cp = this.prisma.state.collegePrograms.find((c) => c.id === collegeProgramId);
     if (!cp) throw new NotFoundException('College program offering not found');
 
@@ -68,10 +68,11 @@ export class FavoritesService {
     };
     this.prisma.state.favorites.push(fav);
     this.prisma.persistToDisk();
+    await this.prisma.flush();
     return fav;
   }
 
-  removeFavorite(userId: string, collegeProgramId: string) {
+  async removeFavorite(userId: string, collegeProgramId: string) {
     const idx = this.prisma.state.favorites.findIndex(
       (f) => f.userId === userId && f.collegeProgramId === collegeProgramId,
     );
@@ -80,6 +81,7 @@ export class FavoritesService {
     }
     this.prisma.state.favorites.splice(idx, 1);
     this.prisma.persistToDisk();
+    await this.prisma.flush();
     return { message: 'Removed from favourites' };
   }
 }

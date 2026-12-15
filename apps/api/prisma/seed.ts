@@ -2088,6 +2088,9 @@ export async function seedDatabase(prisma: PrismaService): Promise<void> {
       type: 'Merit & Entrance Quota',
       criteria: 'Based on university entrance score rank, +2 GPA, and inclusive provincial quota.',
       percentage: item.scholarshipPct,
+      seatsCount: null,
+      minGpa: null,
+      meritTier: null,
       deadline: new Date(Date.now() + 45 * 24 * 60 * 60 * 1000),
     });
   }

@@ -18,7 +18,6 @@ interface HomeScreenProps {
   onOpenCollege?: (collegeIdOrSlug: string) => void;
   onOpenUniversity?: (universityIdOrSlug: string) => void;
   onGoSearch: (initialQuery?: string) => void;
-  onOpenMatcher?: () => void;
   onScholarships: () => void;
   onOpenHub?: () => void;
 }
@@ -32,7 +31,6 @@ export function HomeScreen({
   onOpenCollege,
   onOpenUniversity,
   onGoSearch,
-  onOpenMatcher,
   onScholarships,
   onOpenHub,
 }: HomeScreenProps) {
@@ -86,23 +84,6 @@ export function HomeScreen({
           </TouchableOpacity>
         </View>
       </View>
-
-      {onOpenMatcher && (
-        <TouchableOpacity style={styles.matcherBanner} onPress={onOpenMatcher}>
-          <View style={styles.bannerLeft}>
-            <View style={styles.bannerIconBox}>
-              <Ionicons name="sparkles-outline" size={18} color={MOBILE_THEME.colors.primary} />
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.matcherBannerTitle}>Smart GPA &amp; Budget Matcher</Text>
-              <Text style={styles.matcherBannerSub}>
-                Get ranked courses with estimated merit scholarships
-              </Text>
-            </View>
-          </View>
-          <Ionicons name="chevron-forward" size={17} color={MOBILE_THEME.colors.primary} />
-        </TouchableOpacity>
-      )}
 
       {error && (
         <View style={styles.errorBox}>

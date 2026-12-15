@@ -88,16 +88,34 @@ export function CollegeActions({ college, profile = false }: { college: College;
     <button className="action-chip" aria-pressed={checked} onClick={() => select(college.slug)}><Columns3 size={15}/>{checked ? 'Selected' : 'Compare'}</button>
     {signedIn ? <button className="action-chip" aria-pressed={!!row?.saved} onClick={() => update(college, { saved: !row?.saved })}><Bookmark size={15}/>{row?.saved ? 'Saved' : 'Save'}</button>
       : <Link className="action-chip" href="/login/student">Sign in to save</Link>}
-    {profile && signedIn && <button className="action-chip" aria-pressed={!!row?.interested} onClick={() => update(college, { interested: !row?.interested })}>{row?.interested ? 'Interest recorded' : 'Track admission interest'}</button>}
     {selected.length >= 2 && <Link className="action-chip" href="/compare/colleges">Compare {selected.length} colleges →</Link>}
   </div>;
 }
 
 export function StudentCollegeLists() {
   const { rows } = useCollegeLibrary();
-  const groups: [string, Activity[]][] = [['Saved colleges', rows.filter(r => r.saved)], ['Admission interests', rows.filter(r => r.interested)],
-    ['Recently viewed', rows.filter(r => r.lastViewedAt).sort((a,b) => b.lastViewedAt!.localeCompare(a.lastViewedAt!)).slice(0, 8)]];
-  return <section className="grid gap-4 sm:grid-cols-3">{groups.map(([label, items]) => <div key={label} className="panel">
-    <h2 className="font-bold">{label}</h2>{items.length ? <ul className="mt-3 space-y-2">{items.map(r => <li key={r.collegeId}><Link className="text-sm text-blue-700 dark:text-blue-300" href={'/colleges/'+r.slug}>{r.name}</Link></li>)}</ul> :
-      <Link href="/colleges" className="mt-2 block text-sm text-blue-700 dark:text-blue-300">Browse colleges →</Link>}</div>)}</section>;
+  const recent = rows
+    .filter((r) => r.lastViewedAt)
+    .sort((a, b) => b.lastViewedAt!.localeCompare(a.lastViewedAt!))
+    .slice(0, 8);
+  return (
+    <section className="panel">
+      <h2 className="font-bold">Recently viewed</h2>
+      {recent.length ? (
+        <ul className="mt-3 space-y-2">
+          {recent.map((r) => (
+            <li key={r.collegeId}>
+              <Link className="text-sm text-blue-700 dark:text-blue-300" href={'/colleges/' + r.slug}>
+                {r.name}
+              </Link>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <Link href="/colleges" className="mt-2 block text-sm text-blue-700 dark:text-blue-300">
+          Browse colleges →
+        </Link>
+      )}
+    </section>
+  );
 }

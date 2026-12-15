@@ -86,6 +86,7 @@ export class AdminService {
         universities: universities.filter((u) => u.approvalStatus === ApprovalStatus.PENDING)
           .length,
         colleges: colleges.filter((c) => c.approvalStatus === ApprovalStatus.PENDING).length,
+        restoreRequests: this.listRestoreRequests().total,
       },
       applicationsByStatus: {
         SUBMITTED: applications.filter((a) => a.status === ApplicationStatus.SUBMITTED).length,
@@ -270,7 +271,12 @@ export class AdminService {
     const uni = this.prisma.state.universities.find((u) => u.id === universityId);
     if (!uni) throw new NotFoundException('University not found');
     uni.deletedAt = null;
+    uni.approvalStatus = ApprovalStatus.APPROVED;
     uni.updatedAt = new Date();
+    if (uni.userId) {
+      const owner = this.prisma.state.users.find((u) => u.id === uni.userId);
+      if (owner) owner.status = UserStatus.ACTIVE;
+    }
     this.logAction(actor, 'UNIVERSITY_RESTORE', 'University', uni.id);
     this.prisma.persistToDisk();
     return uni;
@@ -357,10 +363,97 @@ export class AdminService {
     const college = this.prisma.state.colleges.find((c) => c.id === collegeId);
     if (!college) throw new NotFoundException('College not found');
     college.deletedAt = null;
+    college.approvalStatus = ApprovalStatus.APPROVED;
+    college.affiliationStatus = AffiliationStatus.APPROVED;
     college.updatedAt = new Date();
+    if (college.userId) {
+      const owner = this.prisma.state.users.find((u) => u.id === college.userId);
+      if (owner) owner.status = UserStatus.ACTIVE;
+    }
     this.logAction(actor, 'COLLEGE_RESTORE', 'College', college.id);
     this.prisma.persistToDisk();
     return college;
+  }
+
+  listRestoreRequests() {
+    const userById = new Map(this.prisma.state.users.map((u) => [u.id, u]));
+    const rows: {
+      id: string;
+      entityType: 'UNIVERSITY' | 'COLLEGE';
+      name: string;
+      email: string | null;
+      deletedAt: Date | null;
+      requestedAt: Date | null;
+      reason: string | null;
+    }[] = [];
+
+    for (const u of this.prisma.state.universities) {
+      if (!u.deletedAt) continue;
+      const req = [...this.prisma.state.auditLogs]
+        .filter(
+          (l) =>
+            l.action === 'UNIVERSITY_RESTORE_REQUEST' &&
+            l.entityId === u.id &&
+            (!u.deletedAt || l.createdAt >= u.deletedAt),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      if (!req) continue;
+      let reason: string | null = null;
+      let email: string | null = u.userId ? userById.get(u.userId)?.email || null : u.contactEmail;
+      if (req.metadata) {
+        try {
+          const parsed = JSON.parse(req.metadata);
+          reason = parsed?.reason || null;
+          email = parsed?.email || email;
+        } catch {}
+      }
+      rows.push({
+        id: u.id,
+        entityType: 'UNIVERSITY',
+        name: u.name,
+        email,
+        deletedAt: u.deletedAt,
+        requestedAt: req.createdAt,
+        reason,
+      });
+    }
+
+    for (const c of this.prisma.state.colleges) {
+      if (!c.deletedAt) continue;
+      const req = [...this.prisma.state.auditLogs]
+        .filter(
+          (l) =>
+            l.action === 'COLLEGE_RESTORE_REQUEST' &&
+            l.entityId === c.id &&
+            (!c.deletedAt || l.createdAt >= c.deletedAt),
+        )
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+      if (!req) continue;
+      let reason: string | null = null;
+      let email: string | null = c.userId ? userById.get(c.userId)?.email || null : c.contactEmail;
+      if (req.metadata) {
+        try {
+          const parsed = JSON.parse(req.metadata);
+          reason = parsed?.reason || null;
+          email = parsed?.email || email;
+        } catch {}
+      }
+      rows.push({
+        id: c.id,
+        entityType: 'COLLEGE',
+        name: c.name,
+        email,
+        deletedAt: c.deletedAt,
+        requestedAt: req.createdAt,
+        reason,
+      });
+    }
+
+    rows.sort(
+      (a, b) =>
+        (b.requestedAt?.getTime() || 0) - (a.requestedAt?.getTime() || 0),
+    );
+    return { data: rows, total: rows.length };
   }
 
   listAuditLogs(query: { page?: number; limit?: number; q?: string }) {
@@ -618,6 +711,12 @@ export class AdminController {
   @ApiOperation({ summary: 'Restore a soft-deleted college' })
   restoreCollege(@CurrentUser() actor: AuthenticatedUser, @Param('id') id: string) {
     return this.adminService.restoreCollege(actor, id);
+  }
+
+  @Get('restore-requests')
+  @ApiOperation({ summary: 'List restore and approval requests from soft-deleted universities and colleges' })
+  listRestoreRequests() {
+    return this.adminService.listRestoreRequests();
   }
 
   @Get('audit-logs')

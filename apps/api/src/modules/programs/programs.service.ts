@@ -49,7 +49,20 @@ export class ProgramsService {
 
   private assertCanManageUniversityProgram(actor: AuthenticatedUser, universityId: string) {
     if (actor.role === UserRole.ADMIN) return;
-    if (actor.role !== UserRole.UNIVERSITY || actor.universityId !== universityId) {
+    if (actor.role !== UserRole.UNIVERSITY) {
+      throw new ForbiddenException(
+        'Object-level authorization denied: You can only manage programs owned by your university.',
+      );
+    }
+    const ownedDeleted = this.prisma.state.universities.find(
+      (u) => u.userId === actor.sub && u.id === universityId && !!u.deletedAt,
+    );
+    if (ownedDeleted) {
+      throw new ForbiddenException(
+        'Your university account has been soft-deleted. Submit a restore and approval request to the administrator.',
+      );
+    }
+    if (actor.universityId !== universityId) {
       throw new ForbiddenException(
         'Object-level authorization denied: You can only manage programs owned by your university.',
       );
@@ -491,6 +504,17 @@ export class ProgramsService {
 
   createProgram(actor: AuthenticatedUser, input: CreateProgramInput) {
     this.ensureProgramLevelsSeeded();
+    if (actor.role === UserRole.UNIVERSITY) {
+      const deletedUni = this.prisma.state.universities.find(
+        (u) => u.userId === actor.sub && !!u.deletedAt,
+      );
+      if (deletedUni) {
+        throw new ForbiddenException(
+          'Your university account has been soft-deleted. Submit a restore and approval request to the administrator.',
+        );
+      }
+    }
+
     const targetUniversityId =
       actor.role === UserRole.ADMIN
         ? input.universityId || actor.universityId

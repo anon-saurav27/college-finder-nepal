@@ -61,6 +61,7 @@ export function OfferingDetailScreen({
   const [submitting, setSubmitting] = useState(false);
   const [submitMsg, setSubmitMsg] = useState<string | null>(null);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [existingApp, setExistingApp] = useState<any | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -99,10 +100,21 @@ export function OfferingDetailScreen({
         if (p.passingYear != null) setPassingYear(String(p.passingYear));
       })
       .catch(() => undefined);
+    client
+      .getMyApplications(1, 100)
+      .then((res) => {
+        if (!active) return;
+        const rows = Array.isArray(res?.data) ? res.data : Array.isArray(res) ? res : [];
+        const match = rows.find(
+          (a: any) => a.collegeProgramId === offeringId && a.status !== 'WITHDRAWN',
+        );
+        setExistingApp(match || null);
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
-  }, [client, client.currentUser]);
+  }, [client, client.currentUser, offeringId]);
 
   async function chooseDocuments() {
     try {
@@ -117,7 +129,7 @@ export function OfferingDetailScreen({
   }
 
   const handleApply = async () => {
-    if (submitting) return;
+    if (submitting || existingApp) return;
     if (!client.currentUser) { setSubmitErr('Sign in on the Profile tab to apply.'); return; }
     if (!consent) { setSubmitErr('Consent is required to submit your application.'); return; }
     setSubmitting(true);
@@ -138,6 +150,7 @@ export function OfferingDetailScreen({
         passingYear: Number(passingYear),
         consentGiven: true,
       }, documents.map(doc => ({uri:doc.uri,name:doc.name,type:doc.mimeType || 'application/octet-stream'})));
+      setExistingApp(created);
       setSubmitMsg(`Application #${String(created.id).slice(0, 8)} submitted!`);
       onSubmitted();
     } catch (err: any) {
@@ -336,28 +349,42 @@ export function OfferingDetailScreen({
         <Text style={styles.sectionTitle}>Apply Here</Text>
         {submitErr && <Text style={styles.errorText}>{submitErr}</Text>}
         {submitMsg && <Text style={styles.successText}>{submitMsg}</Text>}
-        <TextInput value={fullName} onChangeText={setFullName} placeholder="Full Name" style={styles.input} />
-        <TextInput value={email} onChangeText={setEmail} placeholder="Email" style={styles.input} />
-        <TextInput value={phone} onChangeText={setPhone} placeholder="+977-9841234567" style={styles.input} />
-        <TextInput value={gpa} onChangeText={setGpa} placeholder="GPA" style={styles.input} />
-        <TextInput value={prevSchool} onChangeText={setPrevSchool} placeholder="Previous School" style={styles.input} />
-        <TextInput value={passingYear} onChangeText={setPassingYear} placeholder="Passing Year" style={styles.input} />
-        <TextInput value={intake} onChangeText={setIntake} placeholder="Preferred intake (month and year)" style={styles.input} />
-        <TextInput value={birthDate} onChangeText={setBirthDate} placeholder="Date of birth (YYYY-MM-DD)" style={styles.input} />
-        <TextInput value={address} onChangeText={setAddress} placeholder="Address" style={styles.input} />
-        <Text>Gender</Text>
-        {(['Male','Female','Other','Prefer not to say'] as const).map(value =>
-          <TouchableOpacity key={value} accessibilityRole="radio" accessibilityState={{checked:gender === value}} onPress={() => setGender(value)}>
-            <Text style={styles.subjectRow}>{gender === value ? '[x]' : '[ ]'} {value}</Text></TouchableOpacity>)}
-        <TouchableOpacity style={styles.input} onPress={() => void chooseDocuments()}><Text>Attach documents (PDF, JPG or PNG)</Text></TouchableOpacity>
-        {documents.map((doc,index) => <TouchableOpacity key={doc.uri + index} accessibilityLabel={'Remove ' + doc.name}
-          onPress={() => setDocuments(documents.filter((_,i) => i !== index))}><Text>{doc.name} ? Remove</Text></TouchableOpacity>)}
-        <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:consent}} onPress={() => setConsent(!consent)}>
-          <Text style={styles.subjectRow}>{consent ? '[x]' : '[ ]'} I agree to share my application with {detail.college?.name || 'this college'} for admission review.</Text>
-        </TouchableOpacity>
-        <TouchableOpacity disabled={submitting} style={styles.submitBtn} onPress={() => void handleApply()}>
-          <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : 'Submit application'}</Text>
-        </TouchableOpacity>
+        {existingApp ? (
+          <View style={styles.estBox}>
+            <Text style={styles.estTitle}>Already Applied</Text>
+            <Text style={styles.subjectRow}>
+              Reference #{String(existingApp.id).slice(0, 8)} • {existingApp.preferredIntake} intake • Status: {existingApp.status}
+            </Text>
+            <Text style={styles.mutedText}>
+              You cannot submit multiple applications for the same course. Track your status under Applications.
+            </Text>
+          </View>
+        ) : (
+          <>
+            <TextInput value={fullName} onChangeText={setFullName} placeholder="Full Name" style={styles.input} />
+            <TextInput value={email} onChangeText={setEmail} placeholder="Email" style={styles.input} />
+            <TextInput value={phone} onChangeText={setPhone} placeholder="+977-9841234567" style={styles.input} />
+            <TextInput value={gpa} onChangeText={setGpa} placeholder="GPA" style={styles.input} />
+            <TextInput value={prevSchool} onChangeText={setPrevSchool} placeholder="Previous School" style={styles.input} />
+            <TextInput value={passingYear} onChangeText={setPassingYear} placeholder="Passing Year" style={styles.input} />
+            <TextInput value={intake} onChangeText={setIntake} placeholder="Preferred intake (month and year)" style={styles.input} />
+            <TextInput value={birthDate} onChangeText={setBirthDate} placeholder="Date of birth (YYYY-MM-DD)" style={styles.input} />
+            <TextInput value={address} onChangeText={setAddress} placeholder="Address" style={styles.input} />
+            <Text>Gender</Text>
+            {(['Male','Female','Other','Prefer not to say'] as const).map(value =>
+              <TouchableOpacity key={value} accessibilityRole="radio" accessibilityState={{checked:gender === value}} onPress={() => setGender(value)}>
+                <Text style={styles.subjectRow}>{gender === value ? '[x]' : '[ ]'} {value}</Text></TouchableOpacity>)}
+            <TouchableOpacity style={styles.input} onPress={() => void chooseDocuments()}><Text>Attach documents (PDF, JPG or PNG)</Text></TouchableOpacity>
+            {documents.map((doc,index) => <TouchableOpacity key={doc.uri + index} accessibilityLabel={'Remove ' + doc.name}
+              onPress={() => setDocuments(documents.filter((_,i) => i !== index))}><Text>{doc.name} ? Remove</Text></TouchableOpacity>)}
+            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:consent}} onPress={() => setConsent(!consent)}>
+              <Text style={styles.subjectRow}>{consent ? '[x]' : '[ ]'} I agree to share my application with {detail.college?.name || 'this college'} for admission review.</Text>
+            </TouchableOpacity>
+            <TouchableOpacity disabled={submitting} style={styles.submitBtn} onPress={() => void handleApply()}>
+              <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : 'Submit application'}</Text>
+            </TouchableOpacity>
+          </>
+        )}
       </View>
     </ScrollView>
   );

@@ -20,9 +20,37 @@ import { slugify } from '../../common/sanitize.util';
 export class UniversitiesService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private findDeletedOwnedUniversity(userId: string) {
+    return this.prisma.state.universities.find((u) => u.userId === userId && !!u.deletedAt);
+  }
+
+  private getLatestRestoreRequest(universityId: string, deletedAt: Date | null) {
+    return [...this.prisma.state.auditLogs]
+      .filter(
+        (log) =>
+          log.action === 'UNIVERSITY_RESTORE_REQUEST' &&
+          log.entityId === universityId &&
+          (!deletedAt || log.createdAt >= deletedAt),
+      )
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  }
+
   private assertUniversityOwnership(actor: AuthenticatedUser, universityId: string) {
     if (actor.role === UserRole.ADMIN) return;
-    if (actor.role !== UserRole.UNIVERSITY || actor.universityId !== universityId) {
+    if (actor.role !== UserRole.UNIVERSITY) {
+      throw new ForbiddenException(
+        'Object-level authorization denied: You can only manage your own university profile.',
+      );
+    }
+    const ownedDeleted = this.prisma.state.universities.find(
+      (u) => u.userId === actor.sub && u.id === universityId && !!u.deletedAt,
+    );
+    if (ownedDeleted) {
+      throw new ForbiddenException(
+        'Your university account has been soft-deleted. Submit a restore and approval request to the administrator.',
+      );
+    }
+    if (actor.universityId !== universityId) {
       throw new ForbiddenException(
         'Object-level authorization denied: You can only manage your own university profile.',
       );
@@ -174,11 +202,83 @@ export class UniversitiesService {
   }
 
   getMyUniversity(actor: AuthenticatedUser) {
-    if (!actor.universityId) {
+    const active = actor.universityId
+      ? this.prisma.state.universities.find((u) => u.id === actor.universityId && !u.deletedAt)
+      : undefined;
+    if (!active) {
+      const del = this.findDeletedOwnedUniversity(actor.sub);
+      if (del) {
+        const req = this.getLatestRestoreRequest(del.id, del.deletedAt);
+        let parsedReason: string | null = null;
+        if (req?.metadata) {
+          try {
+            parsedReason = JSON.parse(req.metadata)?.reason || null;
+          } catch {}
+        }
+        return {
+          id: del.id,
+          name: del.name,
+          slug: del.slug,
+          deletedAt: del.deletedAt,
+          approvalStatus: del.approvalStatus,
+          isSoftDeleted: true,
+          canPublishExams: false,
+          programs: [],
+          affiliatedColleges: [],
+          restoreRequested: Boolean(req),
+          restoreRequestedAt: req?.createdAt || null,
+          restoreRequestReason: parsedReason,
+        };
+      }
       throw new NotFoundException('No university profile linked to your account');
     }
-    const profile = this.getByIdOrSlug(actor.universityId, true);
+    const profile = this.getByIdOrSlug(active.id, true);
     return { ...profile, canPublishExams: isExamPublisher(profile.id) && profile.approvalStatus === ApprovalStatus.APPROVED };
+  }
+
+  async submitRestoreRequest(actor: AuthenticatedUser, reason?: string) {
+    const del = this.findDeletedOwnedUniversity(actor.sub);
+    if (!del) {
+      throw new BadRequestException('Your university account is not soft-deleted.');
+    }
+    const existing = this.getLatestRestoreRequest(del.id, del.deletedAt);
+    if (existing) {
+      return {
+        requested: true,
+        institutionId: del.id,
+        institutionName: del.name,
+        requestedAt: existing.createdAt,
+        message: 'Your restore and approval request has already been submitted to the administrator.',
+      };
+    }
+
+    const now = new Date();
+    this.prisma.state.auditLogs.push({
+      id: this.prisma.uuid(),
+      actorId: actor.sub,
+      actorRole: actor.role,
+      action: 'UNIVERSITY_RESTORE_REQUEST',
+      entityType: 'University',
+      entityId: del.id,
+      metadata: JSON.stringify({
+        institutionName: del.name,
+        email: actor.email,
+        reason:
+          reason?.trim() || 'Requesting administrator approval and account restoration.',
+      }),
+      ipAddress: null,
+      createdAt: now,
+    });
+    this.prisma.persistToDisk();
+    await this.prisma.flush();
+
+    return {
+      requested: true,
+      institutionId: del.id,
+      institutionName: del.name,
+      requestedAt: now,
+      message: 'Restore and approval request sent to the administrator.',
+    };
   }
 
   createByAdmin(input: {

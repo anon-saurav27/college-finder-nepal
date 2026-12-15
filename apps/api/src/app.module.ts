@@ -17,6 +17,7 @@ import { AdminModule } from './modules/admin/admin.module';
 import { AdmissionsHubModule } from './modules/admissions-hub/admissions-hub.module';
 import { CommunityModule } from './modules/community/community.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { ExportsModule } from './modules/exports/exports.module';
 import { CsrfGuard, JwtAuthGuard, RolesGuard } from './common/guards';
 import { Public } from './common/decorators';
 
@@ -78,6 +79,7 @@ export class HealthController {
     AdmissionsHubModule,
     CommunityModule,
     AnalyticsModule,
+    ExportsModule,
   ],
   controllers: [HealthController],
   providers: [

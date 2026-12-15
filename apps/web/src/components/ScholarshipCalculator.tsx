@@ -52,14 +52,24 @@ export function ScholarshipCalculator({ offering }: { offering: OfferingItem }) 
               Scholarship Estimator &amp; Net Fee Calculator
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Estimate your tuition waiver based on +2 GPA, university entrance merit rank, and inclusive quota.
+              Calculate your tuition waiver based on {offering.college.name}&apos;s scholarship policy (+2 GPA, entrance merit rank, seat quotas, and inclusive quota).
             </p>
           </div>
         </div>
-        {estimate && <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold tabular-nums text-blue-700 dark:bg-slate-800 dark:text-blue-300">
-          <Award className="h-3.5 w-3.5" />
-          Max Waiver Listed: {estimate.maxOfferedPct}%
-        </span>}
+        {estimate && (
+          <div className="flex flex-wrap items-center gap-2">
+            {estimate.totalScholarshipSeats > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold tabular-nums text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                {estimate.totalScholarshipSeats} Scholarship Seats
+                {offering.seats > 0 ? ` / ${offering.seats} seats` : ''}
+              </span>
+            )}
+            <span className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold tabular-nums text-blue-700 dark:bg-slate-800 dark:text-blue-300">
+              <Award className="h-3.5 w-3.5" />
+              Max Waiver: {estimate.maxOfferedPct}%
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -122,7 +132,11 @@ export function ScholarshipCalculator({ offering }: { offering: OfferingItem }) 
               onChange={(e) => setNeedQuota(e.target.checked)}
               className="h-4 w-4 rounded accent-blue-700"
             />
-            <span>Include Provincial / Inclusive / Financial-Need Quota Consideration (+15%)</span>
+            <span>
+              {estimate?.mode === 'college_rules'
+                ? 'Eligible for Provincial / Inclusive / Financial-Need Quota (per college rules)'
+                : 'Include Provincial / Inclusive / Financial-Need Quota Consideration (+15%)'}
+            </span>
           </label>
 
           {hostelMonthly > 0 && (
@@ -138,10 +152,76 @@ export function ScholarshipCalculator({ offering }: { offering: OfferingItem }) 
               </span>
             </label>
           )}
+
+          {estimate?.mode === 'college_rules' && estimate.evaluatedTiers.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 dark:border-slate-800 dark:bg-slate-800/40">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                College Scholarship Tiers for This Course
+              </div>
+              <div className="space-y-1.5">
+                {estimate.evaluatedTiers.map((tier) => {
+                  const isActive = estimate.matchedScholarship?.id === tier.id;
+                  return (
+                    <div
+                      key={tier.id}
+                      className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+                        isActive
+                          ? 'border-emerald-300 bg-emerald-50/70 dark:border-emerald-800 dark:bg-emerald-950/30'
+                          : tier.eligible
+                            ? 'border-blue-200 bg-white dark:border-slate-700 dark:bg-slate-900'
+                            : 'border-slate-200/80 bg-white/70 text-slate-500 dark:border-slate-800 dark:bg-slate-900/50'
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <div className="font-semibold text-slate-900 dark:text-white">
+                          {tier.title} • {tier.percentage}% Waiver
+                          {tier.seatsCount != null && tier.seatsCount > 0
+                            ? ` • ${tier.seatsCount} students`
+                            : ''}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {tier.reason}
+                        </div>
+                      </div>
+                      <span
+                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          isActive
+                            ? 'bg-emerald-600 text-white'
+                            : tier.eligible
+                              ? 'bg-blue-100 text-blue-700 dark:bg-blue-950 dark:text-blue-300'
+                              : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                        }`}
+                      >
+                        {isActive ? 'Active Match' : tier.eligible ? 'Eligible' : 'Not Met'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {estimate?.mode === 'standard_estimate' && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Using general estimate capped at college&apos;s published waiver. Colleges can configure exact seat quotas, +2 GPA cutoffs, and merit tiers in the College Portal.
+            </p>
+          )}
         </div>
 
         {estimate ? <div className="flex flex-col justify-between rounded-2xl border border-blue-100 bg-blue-50/60 p-5 dark:border-slate-800 dark:bg-slate-800/70 lg:col-span-5">
           <div className="space-y-2.5">
+            {estimate.matchedScholarship && (
+              <div className="mb-1 inline-flex items-center gap-1.5 rounded-lg bg-emerald-100/90 px-2.5 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <Award className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  Matched: {estimate.matchedScholarship.title}
+                  {estimate.matchedScholarship.seatsCount != null &&
+                  estimate.matchedScholarship.seatsCount > 0
+                    ? ` (${estimate.matchedScholarship.seatsCount} students)`
+                    : ''}
+                </span>
+              </div>
+            )}
             <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
               <span>Standard Total Fee</span>
               <span className="font-semibold tabular-nums line-through">

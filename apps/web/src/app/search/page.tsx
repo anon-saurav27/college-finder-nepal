@@ -9,6 +9,7 @@ import {
   Scale,
   Search,
 } from 'lucide-react';
+import { getDistrictsForProvince } from '@collegenepal/shared';
 import {
   API_BASE_URL,
   FALLBACK_OFFERINGS,
@@ -21,6 +22,7 @@ import {
 } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
 import { AccreditationBadges } from '@/components/AccreditationBadges';
+import { DistrictSelect } from '@/components/DistrictSelect';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -44,9 +46,12 @@ function SearchPageContent() {
   const [level, setLevel] = useState(searchParams.get('level') || '');
   const [universityId, setUniversityId] = useState(searchParams.get('universityId') || '');
   const [province, setProvince] = useState(searchParams.get('province') || '');
-  const [city, setCity] = useState(searchParams.get('city') || '');
+  const [district, setDistrict] = useState(
+    searchParams.get('district') || searchParams.get('city') || '',
+  );
   const [structureType, setStructureType] = useState(searchParams.get('structureType') || '');
   const [accreditation, setAccreditation] = useState(searchParams.get('accreditation') || '');
+  const [minFee, setMinFee] = useState(searchParams.get('minFee') || '');
   const [maxFee, setMaxFee] = useState(searchParams.get('maxFee') || '');
   const [scholarshipOnly, setScholarshipOnly] = useState(
     searchParams.get('scholarshipAvailable') === 'true',
@@ -60,6 +65,7 @@ function SearchPageContent() {
     Math.min(36, Math.max(12, Number(searchParams.get('limit') || 12))),
   );
   const debouncedQ = useDebouncedValue(q, 200);
+  const debouncedMinFee = useDebouncedValue(minFee, 200);
   const debouncedMaxFee = useDebouncedValue(maxFee, 200);
 
   useEffect(() => {
@@ -85,9 +91,10 @@ function SearchPageContent() {
     if (level) params.set('level', level);
     if (universityId) params.set('universityId', universityId);
     if (province) params.set('province', province);
-    if (city) params.set('city', city);
+    if (district) params.set('district', district);
     if (structureType) params.set('structureType', structureType);
     if (accreditation) params.set('accreditation', accreditation);
+    if (debouncedMinFee) params.set('minFee', debouncedMinFee);
     if (debouncedMaxFee) params.set('maxFee', debouncedMaxFee);
     if (scholarshipOnly) params.set('scholarshipAvailable', 'true');
     if (hostelOnly) params.set('hostelAvailable', 'true');
@@ -136,9 +143,10 @@ function SearchPageContent() {
     level,
     universityId,
     province,
-    city,
+    district,
     structureType,
     accreditation,
+    debouncedMinFee,
     debouncedMaxFee,
     scholarshipOnly,
     hostelOnly,
@@ -154,9 +162,10 @@ function SearchPageContent() {
     if (level) params.set('level', level);
     if (universityId) params.set('universityId', universityId);
     if (province) params.set('province', province);
-    if (city) params.set('city', city);
+    if (district) params.set('district', district);
     if (structureType) params.set('structureType', structureType);
     if (accreditation) params.set('accreditation', accreditation);
+    if (minFee) params.set('minFee', minFee);
     if (maxFee) params.set('maxFee', maxFee);
     if (scholarshipOnly) params.set('scholarshipAvailable', 'true');
     if (hostelOnly) params.set('hostelAvailable', 'true');
@@ -172,9 +181,10 @@ function SearchPageContent() {
     setLevel('');
     setUniversityId('');
     setProvince('');
-    setCity('');
+    setDistrict('');
     setStructureType('');
     setAccreditation('');
+    setMinFee('');
     setMaxFee('');
     setScholarshipOnly(false);
     setHostelOnly(false);
@@ -305,7 +315,16 @@ function SearchPageContent() {
               id="filter-province"
               value={province}
               onChange={(e) => {
-                setProvince(e.target.value);
+                const nextProv = e.target.value;
+                setProvince(nextProv);
+                if (
+                  district &&
+                  !getDistrictsForProvince(nextProv).some(
+                    (d) => d.district.toLowerCase() === district.toLowerCase(),
+                  )
+                ) {
+                  setDistrict('');
+                }
                 setPage(1);
               }}
               className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
@@ -322,29 +341,19 @@ function SearchPageContent() {
           </div>
 
           <div>
-            <label htmlFor="filter-city" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              City / District
+            <label htmlFor="filter-district" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+              District
             </label>
-            <select
-              id="filter-city"
-              value={city}
-              onChange={(e) => {
-                setCity(e.target.value);
+            <DistrictSelect
+              id="filter-district"
+              province={province}
+              value={district}
+              onChange={(nextDist) => {
+                setDistrict(nextDist);
                 setPage(1);
               }}
-              className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-            >
-              <option value="">All Cities in Nepal</option>
-              <option value="Kathmandu">Kathmandu</option>
-              <option value="Lalitpur">Lalitpur</option>
-              <option value="Bhaktapur">Bhaktapur</option>
-              <option value="Dhulikhel">Dhulikhel</option>
-              <option value="Bharatpur">Bharatpur / Chitwan</option>
-              <option value="Pokhara">Pokhara</option>
-              <option value="Biratnagar">Biratnagar</option>
-              <option value="Butwal">Butwal</option>
-              <option value="Dharan">Dharan</option>
-            </select>
+              className="mt-1.5"
+            />
           </div>
 
           <div>
@@ -368,11 +377,11 @@ function SearchPageContent() {
 
           <div>
             <label htmlFor="filter-fee" className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Max Total Fee (NPR)
+              Budget (NPR)
             </label>
             <select
               id="filter-fee"
-              value={maxFee}
+              value={['', '350000', '600000', '900000', '1200000', '1500000'].includes(maxFee) ? maxFee : ''}
               onChange={(e) => {
                 setMaxFee(e.target.value);
                 setPage(1);
@@ -384,7 +393,34 @@ function SearchPageContent() {
               <option value="600000">Under NPR 6,00,000</option>
               <option value="900000">Under NPR 9,00,000</option>
               <option value="1200000">Under NPR 12,00,000</option>
+              <option value="1500000">Under NPR 15,00,000</option>
             </select>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <input
+                type="number"
+                min={0}
+                value={minFee}
+                onChange={(e) => {
+                  setMinFee(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Minimum budget in NPR"
+                placeholder="Min (NPR)"
+                className="w-full rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+              />
+              <input
+                type="number"
+                min={0}
+                value={maxFee}
+                onChange={(e) => {
+                  setMaxFee(e.target.value);
+                  setPage(1);
+                }}
+                aria-label="Maximum budget in NPR"
+                placeholder="Max (NPR)"
+                className="w-full rounded-xl border border-slate-200 px-2.5 py-1.5 text-xs tabular-nums dark:border-slate-700 dark:bg-slate-800"
+              />
+            </div>
           </div>
 
           <div>
@@ -525,7 +561,7 @@ function SearchPageContent() {
                               <Link href={`/colleges/${item.college.slug}`} className="font-semibold hover:underline">
                                 {item.college.name}
                               </Link>{' '}
-                              • {item.university.name} • {item.college.cityName}
+                              • {item.university.name} • {item.college.address || item.college.cityName}
                             </p>
                             <div className="mt-2">
                               <AccreditationBadges

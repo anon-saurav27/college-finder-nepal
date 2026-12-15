@@ -21,7 +21,6 @@ import { SearchScreen } from './screens/SearchScreen';
 import { OfferingDetailScreen } from './screens/OfferingDetailScreen';
 import { CollegeDetailScreen } from './screens/CollegeDetailScreen';
 import { UniversityDetailScreen } from './screens/UniversityDetailScreen';
-import { MatcherScreen } from './screens/MatcherScreen';
 import { EntranceExamsScreen } from './screens/EntranceExamsScreen';
 import { SavedScreen } from './screens/SavedScreen';
 import { ApplicationsScreen } from './screens/ApplicationsScreen';
@@ -72,7 +71,6 @@ function AppContent() {
   const [selectedOfferingId, setSelectedOfferingId] = useState<string | null>(null);
   const [selectedCollegeId, setSelectedCollegeId] = useState<string | null>(null);
   const [selectedUniversityId, setSelectedUniversityId] = useState<string | null>(null);
-  const [matcherOpen, setMatcherOpen] = useState(false);
   const [scholarshipsOpen, setScholarshipsOpen] = useState(false);
   const [restoring,setRestoring] = useState(true);
   const [hubOpen, setHubOpen] = useState(false);
@@ -94,7 +92,6 @@ function AppContent() {
     setSelectedOfferingId(null);
     setSelectedCollegeId(null);
     setSelectedUniversityId(null);
-    setMatcherOpen(false);
     setHubOpen(false);
   };
 
@@ -165,7 +162,7 @@ function AppContent() {
   };
 
   const hasOverlay = Boolean(
-    selectedOfferingId || selectedCollegeId || selectedUniversityId || matcherOpen || hubOpen || scholarshipsOpen,
+    selectedOfferingId || selectedCollegeId || selectedUniversityId || hubOpen || scholarshipsOpen,
   );
 
   const handleHeaderBack = () => {
@@ -177,8 +174,6 @@ function AppContent() {
       setSelectedUniversityId(null);
     } else if (scholarshipsOpen) {
       setScholarshipsOpen(false);
-    } else if (matcherOpen) {
-      setMatcherOpen(false);
     } else if (hubOpen) {
       setHubOpen(false);
     }
@@ -191,7 +186,7 @@ function AppContent() {
       return true;
     });
     return () => sub.remove();
-  }, [selectedCollegeId,selectedOfferingId,selectedUniversityId,matcherOpen,hubOpen,scholarshipsOpen]);
+  }, [selectedCollegeId,selectedOfferingId,selectedUniversityId,hubOpen,scholarshipsOpen]);
 
   const headerSubtitle = selectedOfferingId
     ? 'Course & Campus Detail'
@@ -199,11 +194,9 @@ function AppContent() {
       ? 'College Profile'
       : selectedUniversityId
         ? 'University Profile'
-        : matcherOpen
-          ? 'Smart Matcher'
-          : hubOpen
-            ? 'Entrance Exams'
-            : scholarshipsOpen ? 'Scholarships' : activeTab;
+        : hubOpen
+          ? 'Entrance Exams'
+          : scholarshipsOpen ? 'Scholarships' : activeTab;
 
   if (restoring) return <ActivityIndicator accessibilityLabel="Restoring session" />;
   return (
@@ -312,12 +305,6 @@ function AppContent() {
           />
         ) : scholarshipsOpen ? (
           <ScholarshipsScreen client={client} onOffer={setSelectedOfferingId} />
-        ) : matcherOpen ? (
-          <MatcherScreen
-            client={client}
-            onBack={() => setMatcherOpen(false)}
-            onOpenOffering={(id) => setSelectedOfferingId(id)}
-          />
         ) : hubOpen ? (
           <EntranceExamsScreen
             client={client}
@@ -335,10 +322,6 @@ function AppContent() {
               setActiveTab('Search');
             }}
             onScholarships={() => { clearOverlays(); setScholarshipsOpen(true); }}
-            onOpenMatcher={() => {
-              clearOverlays();
-              setMatcherOpen(true);
-            }}
             onOpenHub={() => {
               clearOverlays();
               setHubOpen(true);

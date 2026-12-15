@@ -35,6 +35,11 @@ describe('Institution discovery', () => {
       districtId:college.districtId,course:program.code,level:db.state.programLevels.find(l=>l.id===program.levelId)!.name,
     }).expect(200);
     expect((await lookup()).body.data).toEqual([]);
+    const byBudget = await request(app.getHttpServer())
+      .get('/api/v1/colleges')
+      .query({ maxBudget: fee.totalEstimatedFee, course: program.code })
+      .expect(200);
+    expect(byBudget.body.data.map((c: { id: string }) => c.id)).toContain(college.id);
     fee.verifiedSourceUrl='https://campus.example/fees'; db.bumpVersion();
     expect((await lookup()).body.data.map((c:{id:string})=>c.id)).toContain(college.id);
   });

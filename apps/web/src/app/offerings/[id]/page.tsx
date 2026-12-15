@@ -19,6 +19,7 @@ import {
 } from '@/lib/api-data';
 import { SyllabusViewer } from '@/components/SyllabusViewer';
 import { ApplyModal } from '@/components/ApplyModal';
+import { SaveOfferingButton } from '@/components/SaveOfferingButton';
 import { CampusGallery } from '@/components/CampusGallery';
 import { AccreditationBadges } from '@/components/AccreditationBadges';
 import { ScholarshipCalculator } from '@/components/ScholarshipCalculator';
@@ -157,6 +158,7 @@ export default async function OfferingDetailPage({
               </div>
             </div>
             <ApplyModal offering={offering} />
+            <SaveOfferingButton offeringId={offering.id} />
             <a
               href={`${API_BASE_URL}/hub/pdf/offering/${offering.id}`}
               target="_blank"
@@ -202,21 +204,67 @@ export default async function OfferingDetailPage({
         </div>
 
         <div className="rounded-xl border border-blue-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2">
-            <Award className="h-5 w-5 text-blue-600" />
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
-              Scholarships &amp; Financial Aid
-            </h2>
-          </div>
-          {offering.scholarships.map((sch) => (
-            <div key={sch.id} className="mt-4 rounded-xl bg-blue-50/70 p-4 text-xs dark:bg-slate-800">
-              <div className="flex items-center justify-between font-bold text-blue-800 dark:text-blue-300">
-                <span>{sch.title}</span>
-                <span>Up to {sch.percentage}% Waiver</span>
-              </div>
-              <p className="mt-1 text-slate-600 dark:text-slate-300">{sch.criteria}</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Award className="h-5 w-5 text-blue-600" />
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Scholarships &amp; Financial Aid
+              </h2>
             </div>
-          ))}
+            {(() => {
+              const totalSchSeats = (offering.scholarships || []).reduce(
+                (sum, s) => sum + (Number(s.seatsCount) > 0 ? Number(s.seatsCount) : 0),
+                0,
+              );
+              return totalSchSeats > 0 ? (
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold tabular-nums text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  {totalSchSeats} of {offering.seats} seats
+                </span>
+              ) : null;
+            })()}
+          </div>
+          {offering.scholarships.length === 0 ? (
+            <p className="mt-4 text-xs text-slate-500 dark:text-slate-400">
+              No scholarship tiers published by this college yet.
+            </p>
+          ) : (
+            offering.scholarships.map((sch) => {
+              const meritLabel =
+                sch.meritTier === 'top10'
+                  ? 'Top 10% Entrance'
+                  : sch.meritTier === 'top25'
+                    ? 'Top 25% Merit'
+                    : null;
+              return (
+                <div key={sch.id} className="mt-4 rounded-xl bg-blue-50/70 p-4 text-xs dark:bg-slate-800">
+                  <div className="flex items-center justify-between gap-2 font-bold text-blue-800 dark:text-blue-300">
+                    <span>{sch.title}</span>
+                    <span className="shrink-0 tabular-nums">Up to {sch.percentage}% Waiver</span>
+                  </div>
+                  {(sch.seatsCount != null || sch.minGpa != null || meritLabel) && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {sch.seatsCount != null && Number(sch.seatsCount) > 0 && (
+                        <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700 ring-1 ring-slate-200/80 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700">
+                          {sch.seatsCount} Students
+                        </span>
+                      )}
+                      {sch.minGpa != null && (
+                        <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700 ring-1 ring-slate-200/80 dark:bg-slate-900 dark:text-slate-200 dark:ring-slate-700">
+                          +2 GPA ≥ {Number(sch.minGpa).toFixed(2)}
+                        </span>
+                      )}
+                      {meritLabel && (
+                        <span className="rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-200 dark:bg-slate-900 dark:text-blue-300 dark:ring-slate-700">
+                          {meritLabel}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <p className="mt-2 text-slate-600 dark:text-slate-300">{sch.criteria}</p>
+                </div>
+              );
+            })
+          )}
         </div>
 
         <div className="rounded-xl border border-blue-100 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">

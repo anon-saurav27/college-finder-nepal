@@ -45,6 +45,18 @@ export class UniversitiesController {
     return this.universitiesService.getMyUniversity(user);
   }
 
+  @Post('me/restore-request')
+  @Roles(UserRole.UNIVERSITY)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Submit restore & administrator approval request for soft-deleted university' })
+  requestRestore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(z.object({ reason: z.string().trim().max(1000).optional() })))
+    body: { reason?: string },
+  ) {
+    return this.universitiesService.submitRestoreRequest(user, body?.reason);
+  }
+
   @Public()
   @Get(':idOrSlug')
   @ApiOperation({ summary: 'Get university detail, programs, and affiliated colleges' })

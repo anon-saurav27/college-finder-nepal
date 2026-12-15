@@ -443,6 +443,27 @@ export class AuthService {
         ? this.prisma.state.colleges.find((c) => c.userId === user.id && !c.deletedAt)
         : undefined;
 
+    const deletedUni =
+      !university && user.role === UserRole.UNIVERSITY
+        ? this.prisma.state.universities.find((u) => u.userId === user.id && !!u.deletedAt)
+        : undefined;
+    const deletedCol =
+      !college && user.role === UserRole.COLLEGE
+        ? this.prisma.state.colleges.find((c) => c.userId === user.id && !!c.deletedAt)
+        : undefined;
+    const deletedInst = deletedUni || deletedCol;
+    const restoreAction = deletedUni ? 'UNIVERSITY_RESTORE_REQUEST' : 'COLLEGE_RESTORE_REQUEST';
+    const latestRestoreReq = deletedInst
+      ? [...this.prisma.state.auditLogs]
+          .filter(
+            (log) =>
+              log.action === restoreAction &&
+              log.entityId === deletedInst.id &&
+              (!deletedInst.deletedAt || log.createdAt >= deletedInst.deletedAt),
+          )
+          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0]
+      : undefined;
+
     return {
       id: user.id,
       email: user.email,
@@ -454,6 +475,13 @@ export class AuthService {
       universityApprovalStatus: university?.approvalStatus || null,
       collegeId: college?.id || null,
       collegeApprovalStatus: college?.approvalStatus || null,
+      institutionDeleted: Boolean(deletedInst),
+      deletedInstitutionType: deletedUni ? 'UNIVERSITY' : deletedCol ? 'COLLEGE' : null,
+      deletedInstitutionId: deletedInst?.id || null,
+      deletedInstitutionName: deletedInst?.name || null,
+      deletedAt: deletedInst?.deletedAt || null,
+      restoreRequested: Boolean(latestRestoreReq),
+      restoreRequestedAt: latestRestoreReq?.createdAt || null,
       createdAt: user.createdAt,
     };
   }

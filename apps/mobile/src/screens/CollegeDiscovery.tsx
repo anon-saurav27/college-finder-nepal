@@ -1,4 +1,4 @@
-﻿import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Alert, Button, Linking, Modal, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CollegeActivity, ComparedCollege, MobileApiClient, Scholarship } from '../services/mobile-client';
@@ -79,15 +79,14 @@ export function CollegeActions({client,id,slug,name}: Choice & {client: MobileAp
     finally { setBusy(false); }
   }
   return <View style={s.card}><CompareChoice slug={slug} name={name} />
-    {activity && <View style={s.actions}><Button title={activity.saved ? 'Remove shortlist' : 'Shortlist college'} disabled={busy} onPress={() => void update('saved')} />
-      <Button title={activity.interested ? 'Remove interest' : 'Track admission interest'} disabled={busy} onPress={() => void update('interested')} /></View>}
+    {activity && <View style={s.actions}><Button title={activity.saved ? 'Remove shortlist' : 'Shortlist college'} disabled={busy} onPress={() => void update('saved')} /></View>}
     {error && <Text>{error}</Text>}</View>;
 }
 
 export function CollegeLibrary({client,onOpen}: {client: MobileApiClient;onOpen:(slug:string)=>void}) {
   const [rows,setRows] = useState<CollegeActivity[]>([]);
   const [error,setError] = useState('');
-  const [filter,setFilter] = useState<'saved'|'interested'|'lastViewedAt'>('saved');
+  const [filter,setFilter] = useState<'saved'|'lastViewedAt'>('saved');
   useEffect(() => {
     if (!client.currentUser) return;
     let active = true;
@@ -97,8 +96,8 @@ export function CollegeLibrary({client,onOpen}: {client: MobileApiClient;onOpen:
   if (!client.currentUser) return <Text style={s.card}>Sign in on Profile to save colleges.</Text>;
   const items = rows.filter(r => r[filter]);
   return <View style={s.card}><Text style={s.title}>My colleges</Text>
-    <View style={s.actions}>{(['saved','interested','lastViewedAt'] as const).map((key,i) =>
-      <Button key={key} title={['Shortlist','Interest','Recent'][i]} disabled={key === filter} onPress={() => setFilter(key)} />)}</View>
+    <View style={s.actions}>{(['saved','lastViewedAt'] as const).map((key,i) =>
+      <Button key={key} title={['Shortlist','Recent'][i]} disabled={key === filter} onPress={() => setFilter(key)} />)}</View>
     {error ? <Text>{error}</Text> : !items.length && <Text>No colleges in this list yet.</Text>}
     {items.map(c => <View key={c.collegeId} style={s.program}><Button title={c.name} onPress={() => onOpen(c.slug)} /><CompareChoice {...c} /></View>)}
   </View>;

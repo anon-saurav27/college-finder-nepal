@@ -145,6 +145,9 @@ export function ApplicationsScreen({
               <Text style={styles.muted}>Additional fee waiver: {app.award.currency} {app.award.feeWaiver.toLocaleString()}</Text>
               <Text style={styles.cardTitle}>Program fee payable: {app.award.currency} {app.award.payable.toLocaleString()}</Text>
             </View>}
+            {app.status === 'REJECTED' && !!app.rejectionRemarks && (
+              <Text style={styles.errorText}>Rejection remarks: {app.rejectionRemarks}</Text>
+            )}
             {(app.statusHistory || []).map((h: {id:string;toStatus:string;createdAt:string}) =>
               <Text key={h.id} style={styles.muted}>{h.createdAt.slice(0,10)} ? {h.toStatus.replace(/_/g,' ')}</Text>)}
             <View style={styles.cardActions}>

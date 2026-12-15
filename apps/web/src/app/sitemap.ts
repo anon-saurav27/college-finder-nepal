@@ -10,7 +10,6 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const staticPaths = [
     '',
     '/search',
-    '/matcher',
     '/scholarships',
     '/compare/colleges',
     '/universities',

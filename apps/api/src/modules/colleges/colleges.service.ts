@@ -1,4 +1,9 @@
-import type { ScholarshipEstimate, ScholarshipEstimateInput } from '@collegenepal/shared';
+import type {
+  EvaluatedScholarshipTier,
+  ScholarshipEstimate,
+  ScholarshipEstimateInput,
+  ScholarshipMeritTier,
+} from '@collegenepal/shared';
 import {
   BadRequestException,
   ConflictException,
@@ -13,7 +18,9 @@ import {
   CollegeProgramStatus,
   CreateCollegeProgramInput,
   MAX_PAGINATION_LIMIT,
+  matchesNepalDistrict,
   NEPAL_GEOGRAPHY_SEED,
+  resolveNepalLocation,
   UpdateCollegeProfileInput,
   UserRole,
 } from '@collegenepal/shared';
@@ -87,9 +94,37 @@ export class CollegesService {
     return data;
   }
 
+  private findDeletedOwnedCollege(userId: string) {
+    return this.prisma.state.colleges.find((c) => c.userId === userId && !!c.deletedAt);
+  }
+
+  private getLatestCollegeRestoreRequest(collegeId: string, deletedAt: Date | null) {
+    return [...this.prisma.state.auditLogs]
+      .filter(
+        (log) =>
+          log.action === 'COLLEGE_RESTORE_REQUEST' &&
+          log.entityId === collegeId &&
+          (!deletedAt || log.createdAt >= deletedAt),
+      )
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  }
+
   private assertCollegeOwnership(actor: AuthenticatedUser, collegeId: string) {
     if (actor.role === UserRole.ADMIN) return;
-    if (actor.role !== UserRole.COLLEGE || actor.collegeId !== collegeId) {
+    if (actor.role !== UserRole.COLLEGE) {
+      throw new ForbiddenException(
+        'Object-level authorization denied: You can only manage your own college profile and offerings.',
+      );
+    }
+    const ownedDeleted = this.prisma.state.colleges.find(
+      (c) => c.userId === actor.sub && c.id === collegeId && !!c.deletedAt,
+    );
+    if (ownedDeleted) {
+      throw new ForbiddenException(
+        'Your college account has been soft-deleted. Submit a restore and approval request to the administrator.',
+      );
+    }
+    if (actor.collegeId !== collegeId) {
       throw new ForbiddenException(
         'Object-level authorization denied: You can only manage your own college profile and offerings.',
       );
@@ -98,10 +133,13 @@ export class CollegesService {
 
   private assertCollegeApprovedForPublishing(actor: AuthenticatedUser, collegeId: string) {
     if (actor.role === UserRole.ADMIN) return;
-    const college = this.prisma.state.colleges.find(
-      (c) => c.id === collegeId && !c.deletedAt,
-    );
-    if (!college || college.approvalStatus !== ApprovalStatus.APPROVED) {
+    const anyCollege = this.prisma.state.colleges.find((c) => c.id === collegeId);
+    if (anyCollege?.deletedAt) {
+      throw new ForbiddenException(
+        'Your college account has been soft-deleted. Submit a restore and approval request to the administrator.',
+      );
+    }
+    if (!anyCollege || anyCollege.approvalStatus !== ApprovalStatus.APPROVED) {
       throw new ForbiddenException(
         'Your college account is PENDING administrator approval and cannot publish changes yet.',
       );
@@ -112,12 +150,13 @@ export class CollegesService {
     page?: number;
     limit?: number;
     q?: string;
-    course?: string; level?: string; institutionType?: string; minFee?: number; maxFee?: number;
+    course?: string; level?: string; institutionType?: string; minFee?: number; maxFee?: number; maxBudget?: number;
     universityId?: string;
     provinceId?: string;
     districtId?: string;
     cityId?: string;
     province?: string;
+    district?: string;
     city?: string;
     accreditation?: string;
     hostelAvailable?: boolean;
@@ -130,11 +169,13 @@ export class CollegesService {
     const limit = Math.min(MAX_PAGINATION_LIMIT, Math.max(1, Number(query.limit || 12)));
     const q = query.q?.toLowerCase().trim();
     const provinceFilter = query.province?.toLowerCase().trim();
+    const districtFilter = query.district?.toLowerCase().trim() || '';
     const cityFilter = query.city?.toLowerCase().trim();
 
     const idx = this.prisma.getCatalogIndex();
     const uniById = idx.uniById;
     const provById = idx.provinceById;
+    const districtById = idx.districtById;
     const cityById = idx.cityById;
     const hostelByColId = idx.hostelByColId;
 
@@ -155,17 +196,30 @@ export class CollegesService {
     let items = this.prisma.state.colleges.filter((c) => {
       if (c.deletedAt || c.approvalStatus !== ApprovalStatus.APPROVED) return false;
       if (query.institutionType && c.institutionType !== query.institutionType) return false;
-      if (course || query.level || query.minFee !== undefined || query.maxFee !== undefined) {
+      if (course || query.level || query.minFee !== undefined || query.maxFee !== undefined || query.maxBudget !== undefined) {
         const matches = activeCpByColId.get(c.id)?.some(id => {
           const cp = idx.cpById.get(id)!;
           const program = idx.programById.get(cp.programId);
           if (!program || program.deletedAt) return false;
           if (course && !`${program.name} ${program.code}`.toLowerCase().includes(course)) return false;
           if (query.level && idx.levelById.get(program.levelId)?.name !== query.level) return false;
-          if (query.minFee === undefined && query.maxFee === undefined) return true;
-          const fee = idx.feeByCpId.get(id);
-          return !!fee?.verifiedSourceUrl && fee.totalEstimatedFee >= (query.minFee ?? 0) &&
-            fee.totalEstimatedFee <= (query.maxFee ?? Infinity);
+          if (query.minFee !== undefined || query.maxFee !== undefined) {
+            const fee = idx.feeByCpId.get(id);
+            if (
+              !fee?.verifiedSourceUrl ||
+              fee.totalEstimatedFee < (query.minFee ?? 0) ||
+              fee.totalEstimatedFee > (query.maxFee ?? Infinity)
+            ) {
+              return false;
+            }
+          }
+          if (query.maxBudget !== undefined) {
+            const fee = idx.feeByCpId.get(id);
+            if (!fee || fee.totalEstimatedFee <= 0 || fee.totalEstimatedFee > Number(query.maxBudget)) {
+              return false;
+            }
+          }
+          return true;
         });
         if (!matches) return false;
       }
@@ -174,10 +228,14 @@ export class CollegesService {
       if (query.districtId && c.districtId !== query.districtId) return false;
       if (query.cityId && c.cityId !== query.cityId) return false;
 
-      const provName = (c.provinceId ? provById.get(c.provinceId)?.name : '') || '';
-      const cityName = (c.cityId ? cityById.get(c.cityId)?.name : '') || '';
-      if (provinceFilter && !provName.toLowerCase().includes(provinceFilter)) return false;
-      if (cityFilter && !`${cityName} ${c.address || ''}`.toLowerCase().includes(cityFilter)) {
+      const loc = idx.resolvedLocationByColId.get(c.id) || {
+        provinceName: '',
+        districtName: '',
+        cityName: '',
+      };
+      if (provinceFilter && !loc.provinceName.toLowerCase().includes(provinceFilter)) return false;
+      if (districtFilter && !matchesNepalDistrict(loc, c.address, districtFilter)) return false;
+      if (cityFilter && !`${loc.cityName} ${loc.districtName} ${c.address || ''}`.toLowerCase().includes(cityFilter)) {
         return false;
       }
 
@@ -202,7 +260,7 @@ export class CollegesService {
 
       if (q) {
         const uni = uniById.get(c.universityId);
-        const hay = `${c.name} ${c.description || ''} ${c.address || ''} ${cityName} ${uni?.name || ''}`.toLowerCase();
+        const hay = `${c.name} ${c.description || ''} ${c.address || ''} ${loc.cityName} ${loc.districtName} ${uni?.name || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
 
@@ -234,7 +292,6 @@ export class CollegesService {
     const pageColleges = items.slice((page - 1) * limit, page * limit);
     const pageColIds = new Set(pageColleges.map((c) => c.id));
 
-    const districtById = idx.districtById;
     const progById = idx.programById;
     const levelById = idx.levelById;
     const feeByCpId = idx.feeByCpId;
@@ -266,6 +323,7 @@ export class CollegesService {
       provById,
       districtById,
       cityById,
+      resolvedLocationByColId: idx.resolvedLocationByColId,
       hostelByColId,
       allCpByColId,
       imagesByColId,
@@ -305,8 +363,6 @@ export class CollegesService {
 
     const idx = this.prisma.getCatalogIndex();
     const uniById = idx.uniById;
-    const provById = idx.provinceById;
-    const cityById = idx.cityById;
     const hostelByColId = idx.hostelByColId;
     const cpCounts = idx.cpCountByColId;
 
@@ -315,8 +371,9 @@ export class CollegesService {
       if (c.deletedAt || c.approvalStatus !== ApprovalStatus.APPROVED) continue;
       if (typeof c.latitude !== 'number' || typeof c.longitude !== 'number') continue;
 
-      const provinceName = (c.provinceId ? provById.get(c.provinceId)?.name : null) || '';
-      const cityName = (c.cityId ? cityById.get(c.cityId)?.name : null) || '';
+      const loc = idx.resolvedLocationByColId.get(c.id);
+      const provinceName = loc?.provinceName || '';
+      const cityName = loc?.cityName || '';
       const universityName = uniById.get(c.universityId)?.name || 'Affiliated University';
       const hasHostel = Boolean(hostelByColId.get(c.id)?.isAvailable);
       const accs = Array.isArray(c.accreditations) && c.accreditations.length > 0 ? c.accreditations : [];
@@ -343,11 +400,12 @@ export class CollegesService {
         accreditations: accs,
         hasHostel,
       });
-
-      if (pins.length >= 350) break;
     }
 
-    return { data: pins, total: pins.length };
+    pins.sort((a, b) => b.offeringCount - a.offeringCount || a.name.localeCompare(b.name));
+    const sliced = pins.slice(0, 500);
+
+    return { data: sliced, total: sliced.length, totalMatched: pins.length };
   }
 
   compareColleges(slugs: string[]) {
@@ -366,7 +424,7 @@ export class CollegesService {
             fee: fee?.verifiedSourceUrl ? fee.totalEstimatedFee : null, source: fee?.verifiedSourceUrl || null,
             scholarships: (idx.schByCpId.get(cp.id) || []).map(s => s.title) }];
         });
-      return { id: c.id, slug: c.slug, name: c.name, location: c.address || idx.cityById.get(c.cityId || '')?.name,
+      return { id: c.id, slug: c.slug, name: c.name, location: c.address || idx.resolvedLocationByColId.get(c.id)?.cityName,
         university: idx.uniById.get(c.universityId)?.name, institutionType: c.institutionType, facilities: c.facilities, offerings };
     });
   }
@@ -383,10 +441,82 @@ export class CollegesService {
   }
 
   getMyCollege(actor: AuthenticatedUser) {
-    if (!actor.collegeId) {
+    const active = actor.collegeId
+      ? this.prisma.state.colleges.find((c) => c.id === actor.collegeId && !c.deletedAt)
+      : undefined;
+    if (!active) {
+      const del = this.findDeletedOwnedCollege(actor.sub);
+      if (del) {
+        const req = this.getLatestCollegeRestoreRequest(del.id, del.deletedAt);
+        let parsedReason: string | null = null;
+        if (req?.metadata) {
+          try {
+            parsedReason = JSON.parse(req.metadata)?.reason || null;
+          } catch {}
+        }
+        return {
+          id: del.id,
+          name: del.name,
+          slug: del.slug,
+          deletedAt: del.deletedAt,
+          approvalStatus: del.approvalStatus,
+          affiliationStatus: del.affiliationStatus,
+          isSoftDeleted: true,
+          offerings: [],
+          galleryImages: [],
+          restoreRequested: Boolean(req),
+          restoreRequestedAt: req?.createdAt || null,
+          restoreRequestReason: parsedReason,
+        };
+      }
       throw new NotFoundException('No college profile linked to your account');
     }
-    return this.getByIdOrSlug(actor.collegeId, true);
+    return this.getByIdOrSlug(active.id, true);
+  }
+
+  async submitRestoreRequest(actor: AuthenticatedUser, reason?: string) {
+    const del = this.findDeletedOwnedCollege(actor.sub);
+    if (!del) {
+      throw new BadRequestException('Your college account is not soft-deleted.');
+    }
+    const existing = this.getLatestCollegeRestoreRequest(del.id, del.deletedAt);
+    if (existing) {
+      return {
+        requested: true,
+        institutionId: del.id,
+        institutionName: del.name,
+        requestedAt: existing.createdAt,
+        message: 'Your restore and approval request has already been submitted to the administrator.',
+      };
+    }
+
+    const now = new Date();
+    this.prisma.state.auditLogs.push({
+      id: this.prisma.uuid(),
+      actorId: actor.sub,
+      actorRole: actor.role,
+      action: 'COLLEGE_RESTORE_REQUEST',
+      entityType: 'College',
+      entityId: del.id,
+      metadata: JSON.stringify({
+        institutionName: del.name,
+        email: actor.email,
+        reason:
+          reason?.trim() || 'Requesting administrator approval and account restoration.',
+      }),
+      ipAddress: null,
+      createdAt: now,
+    });
+    this.prisma.persistToDisk();
+    await this.prisma.flush();
+
+    return {
+      requested: true,
+      institutionId: del.id,
+      institutionName: del.name,
+      requestedAt: now,
+      message: 'Restore and approval request sent to the administrator.',
+    };
   }
 
   createByAdmin(input: {
@@ -696,6 +826,10 @@ export class CollegesService {
           type: sch.type,
           criteria: sch.criteria,
           percentage: Number(sch.percentage),
+          seatsCount: sch.seatsCount != null ? Number(sch.seatsCount) : null,
+          minGpa: sch.minGpa != null ? Number(sch.minGpa) : null,
+          meritTier:
+            sch.meritTier && sch.meritTier !== 'any' ? sch.meritTier : (sch.meritTier ?? null),
           deadline: sch.deadline ? new Date(sch.deadline) : null,
         });
       }
@@ -784,6 +918,10 @@ export class CollegesService {
           type: sch.type,
           criteria: sch.criteria,
           percentage: Number(sch.percentage),
+          seatsCount: sch.seatsCount != null ? Number(sch.seatsCount) : null,
+          minGpa: sch.minGpa != null ? Number(sch.minGpa) : null,
+          meritTier:
+            sch.meritTier && sch.meritTier !== 'any' ? sch.meritTier : (sch.meritTier ?? null),
           deadline: sch.deadline ? new Date(sch.deadline) : null,
         });
       }
@@ -796,26 +934,139 @@ export class CollegesService {
 
   estimateFees(id: string, input: ScholarshipEstimateInput): ScholarshipEstimate {
     const offering = this.getCollegeProgramDetail(id, {
-      publicOnly: true, includeSyllabus: false, includeGallery: false,
+      publicOnly: true,
+      includeSyllabus: false,
+      includeGallery: false,
     });
     const fee = offering.feeStructure;
     if (!fee) throw new NotFoundException('This college has not published fees for this offering.');
-    const maxOfferedPct = Math.max(0, ...offering.scholarships.map(s => Number(s.percentage || 0)));
-    const merit = input.gpa >= 3.8 ? 50 : input.gpa >= 3.5 ? 30 : input.gpa >= 3.2 ? 15 : 0;
-    const entrance = { top10: 40, top25: 20, pass: 0 }[input.entranceTier];
-    const appliedPct = Math.min(100, maxOfferedPct, merit + entrance + (input.needQuota ? 15 : 0));
+
+    const scholarships = offering.scholarships || [];
+    const maxOfferedPct = Math.max(0, ...scholarships.map((s) => Number(s.percentage || 0)));
+    const hasCollegeRules = scholarships.some(
+      (s) =>
+        s.seatsCount != null ||
+        s.minGpa != null ||
+        (s.meritTier != null && String(s.meritTier).trim() !== ''),
+    );
+    const totalScholarshipSeats = scholarships.reduce(
+      (sum, s) => sum + (Number(s.seatsCount) > 0 ? Number(s.seatsCount) : 0),
+      0,
+    );
+
+    const TIER_RANK: Record<string, number> = { any: 0, pass: 0, top25: 1, top10: 2 };
+    const TIER_LABEL: Record<string, string> = {
+      any: 'Any Pass',
+      pass: 'Standard Pass',
+      top25: 'Top 25% Merit',
+      top10: 'Top 10% Entrance Rank',
+    };
+
+    let appliedPct = 0;
+    let matchedScholarship: EvaluatedScholarshipTier | null = null;
+    let evaluatedTiers: EvaluatedScholarshipTier[] = [];
+
+    if (hasCollegeRules) {
+      evaluatedTiers = scholarships.map((s) => {
+        const isQuotaOnly = /^(inclusive|need|provincial|financial)/i.test(String(s.type || '').trim());
+        const minGpaNum = s.minGpa != null ? Number(s.minGpa) : null;
+        const gpaOk = minGpaNum == null || input.gpa >= minGpaNum;
+        const reqTierRaw = s.meritTier ? (String(s.meritTier).toLowerCase() as ScholarshipMeritTier) : null;
+        const reqTier = reqTierRaw || 'any';
+        const tierOk =
+          reqTier === 'any' ||
+          reqTier === 'pass' ||
+          TIER_RANK[input.entranceTier] >= (TIER_RANK[reqTier] ?? 0);
+        const quotaOk = !isQuotaOnly || input.needQuota;
+        const eligible = gpaOk && tierOk && quotaOk;
+
+        let reason: string;
+        if (eligible) {
+          const met: string[] = [];
+          if (minGpaNum != null) met.push(`+2 GPA ≥ ${minGpaNum.toFixed(2)}`);
+          if (reqTier !== 'any' && reqTier !== 'pass') {
+            met.push(TIER_LABEL[reqTier] || reqTier);
+          }
+          if (isQuotaOnly) met.push('Inclusive Quota');
+          if (met.length === 0) met.push('General eligibility');
+          const seatSuffix =
+            s.seatsCount != null && Number(s.seatsCount) > 0
+              ? ` (${Number(s.seatsCount)} seats)`
+              : '';
+          reason = `Qualifies: ${met.join(' • ')}${seatSuffix}`;
+        } else {
+          const unmet: string[] = [];
+          if (!gpaOk && minGpaNum != null) unmet.push(`Requires +2 GPA ≥ ${minGpaNum.toFixed(2)}`);
+          if (!tierOk) unmet.push(`Requires ${TIER_LABEL[reqTier] || reqTier}`);
+          if (!quotaOk) unmet.push('Requires Inclusive / Need Quota');
+          reason = unmet.join(' • ');
+        }
+
+        return {
+          id: s.id,
+          title: s.title,
+          type: s.type,
+          criteria: s.criteria,
+          percentage: Number(s.percentage || 0),
+          seatsCount: s.seatsCount != null ? Number(s.seatsCount) : null,
+          minGpa: minGpaNum,
+          meritTier: reqTierRaw,
+          eligible,
+          reason,
+        };
+      });
+
+      const eligibleTiers = evaluatedTiers
+        .filter((t) => t.eligible)
+        .sort(
+          (a, b) =>
+            b.percentage - a.percentage || (b.seatsCount ?? 0) - (a.seatsCount ?? 0),
+        );
+      matchedScholarship = eligibleTiers[0] || null;
+      appliedPct = matchedScholarship
+        ? Math.min(100, Number(matchedScholarship.percentage || 0))
+        : 0;
+    } else {
+      const merit = input.gpa >= 3.8 ? 50 : input.gpa >= 3.5 ? 30 : input.gpa >= 3.2 ? 15 : 0;
+      const entrance = { top10: 40, top25: 20, pass: 0 }[input.entranceTier];
+      appliedPct = Math.min(100, maxOfferedPct, merit + entrance + (input.needQuota ? 15 : 0));
+      evaluatedTiers = scholarships.map((s) => ({
+        id: s.id,
+        title: s.title,
+        type: s.type,
+        criteria: s.criteria,
+        percentage: Number(s.percentage || 0),
+        seatsCount: s.seatsCount != null ? Number(s.seatsCount) : null,
+        minGpa: s.minGpa != null ? Number(s.minGpa) : null,
+        meritTier: s.meritTier ? (String(s.meritTier) as ScholarshipMeritTier) : null,
+        eligible: appliedPct > 0,
+        reason: 'General published scholarship (college has not set per-tier GPA/seat rules yet)',
+      }));
+    }
+
     const fixedFees = Number(fee.admissionFee || 0) + Number(fee.otherFees || 0);
     const tuition = Math.max(0, Number(fee.totalEstimatedFee || 0) - fixedFees);
-    const estimatedSavings = Math.round(tuition * appliedPct / 100);
+    const estimatedSavings = Math.round((tuition * appliedPct) / 100);
     const years = Math.max(1, Number(offering.program?.durationYears || 4));
     const hostel = offering.college?.hostel;
-    const hostelTotal = input.includeHostel && hostel?.isAvailable
-      ? Math.round(Number(hostel.monthlyFee || 0) * 12 * years) : 0;
+    const hostelTotal =
+      input.includeHostel && hostel?.isAvailable
+        ? Math.round(Number(hostel.monthlyFee || 0) * 12 * years)
+        : 0;
     const allInTotal = fixedFees + tuition - estimatedSavings + hostelTotal;
+
     return {
-      maxOfferedPct, appliedPct, estimatedSavings, hostelTotal, allInTotal,
+      maxOfferedPct,
+      appliedPct,
+      estimatedSavings,
+      hostelTotal,
+      allInTotal,
       netTuitionPerTerm: Math.round(Number(fee.tuitionPerTerm || 0) * (1 - appliedPct / 100)),
       annualAverage: Math.round(allInTotal / years),
+      mode: hasCollegeRules ? 'college_rules' : 'standard_estimate',
+      totalScholarshipSeats,
+      matchedScholarship,
+      evaluatedTiers,
     };
   }
 
@@ -841,9 +1092,7 @@ export class CollegesService {
     const feeStructure = idx.feeByCpId.get(cp.id) || null;
     const scholarships = idx.schByCpId.get(cp.id) || [];
     const hostel = college ? idx.hostelByColId.get(college.id) || null : null;
-    const province = college?.provinceId ? idx.provinceById.get(college.provinceId) || null : null;
-    const district = college?.districtId ? idx.districtById.get(college.districtId) || null : null;
-    const city = college?.cityId ? idx.cityById.get(college.cityId) || null : null;
+    const loc = college ? idx.resolvedLocationByColId.get(college.id) || null : null;
     const galleryImages = includeGallery && college ? idx.imagesByColId.get(college.id) || [] : [];
 
     // Include full syllabus of the university program using pre-indexed O(1) term->subjects maps
@@ -874,9 +1123,9 @@ export class CollegesService {
             bannerUrl: college.bannerUrl,
             galleryImages,
             address: college.address,
-            cityName: city?.name || '',
-            districtName: district?.name || '',
-            provinceName: province?.name || '',
+            cityName: loc?.cityName || '',
+            districtName: loc?.districtName || '',
+            provinceName: loc?.provinceName || '',
             contactEmail: college.contactEmail,
             contactPhone: college.contactPhone,
             website: college.website,
@@ -955,6 +1204,14 @@ export class CollegesService {
           )
         : 0;
 
+    const loc =
+      lookups?.resolvedLocationByColId?.get(college.id) ||
+      resolveNepalLocation(college.address, {
+        provinceName: province?.name,
+        districtName: district?.name,
+        cityName: city?.name,
+      });
+
     const base = {
       ...college,
       accreditations: college.accreditations || [],
@@ -964,9 +1221,9 @@ export class CollegesService {
       },
       universityName: university?.name || null,
       universitySlug: university?.slug || null,
-      provinceName: province?.name || null,
-      districtName: district?.name || null,
-      cityName: city?.name || null,
+      provinceName: loc.provinceName || null,
+      districtName: loc.districtName || null,
+      cityName: loc.cityName || null,
       hostel,
       images,
       galleryImages: images,

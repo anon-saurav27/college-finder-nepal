@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
+import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -28,15 +29,55 @@ interface PaginationMeta {
 
 const DEFAULT_META: PaginationMeta = { page: 1, limit: 12, total: 0, totalPages: 1 };
 
+const ADMIN_EXPORT_DATASETS: ExportDatasetOption[] = [
+  {
+    id: 'universities',
+    label: 'Universities Data',
+    description: 'All universities with status, contact info, program counts, and college counts.',
+  },
+  {
+    id: 'colleges',
+    label: 'Colleges Data',
+    description: 'Colleges with affiliated university, exact province/district, approval & hostel info.',
+  },
+  {
+    id: 'courses',
+    label: 'Courses / Programs Data',
+    description: 'University degree catalog with codes, levels, duration, credits, and eligibility.',
+  },
+  {
+    id: 'offerings',
+    label: 'College Course Offerings',
+    description: 'College-specific seats, fees (NPR), scholarships, GPA cutoffs, and intakes.',
+  },
+  {
+    id: 'applications',
+    label: 'Student Applications',
+    description: 'Submitted applications, academic scores, review statuses, scholarships, and remarks.',
+  },
+  {
+    id: 'users',
+    label: 'Platform Accounts / Users',
+    description: 'User directory across Admin, University, College, and Student accounts.',
+  },
+  {
+    id: 'all',
+    label: 'All Platform Data Bundle',
+    description: 'Complete export package with all universities, colleges, courses, offerings, applications & users.',
+  },
+];
+
 export default function AdminDashboardPage() {
   const { session } = useApp();
   const [tab, setTab] = useState<AdminTab>('users');
+  const [showExportPanel, setShowExportPanel] = useState(false);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const [stats, setStats] = useState<any>(null);
   const [pendingUnis, setPendingUnis] = useState<any[]>([]);
   const [pendingCols, setPendingCols] = useState<any[]>([]);
+  const [restoreRequests, setRestoreRequests] = useState<any[]>([]);
   const [allUniOptions, setAllUniOptions] = useState<any[]>([]);
   const [reloadTick, setReloadTick] = useState(0);
 
@@ -89,7 +130,7 @@ export default function AdminDashboardPage() {
     setLoading(true);
     const headers = { Authorization: `Bearer ${token}` };
     try {
-      const [sRes, puRes, pcRes, uniOptsRes] = await Promise.all([
+      const [sRes, puRes, pcRes, rrRes, uniOptsRes] = await Promise.all([
         fetch(`${API_BASE_URL}/admin/stats`, { headers, cache: 'no-store' }),
         fetch(`${API_BASE_URL}/admin/universities?approvalStatus=PENDING&limit=50`, {
           headers,
@@ -99,6 +140,7 @@ export default function AdminDashboardPage() {
           headers,
           cache: 'no-store',
         }),
+        fetch(`${API_BASE_URL}/admin/restore-requests`, { headers, cache: 'no-store' }),
         fetch(`${API_BASE_URL}/universities?limit=100`, { cache: 'no-store' }),
       ]);
 
@@ -110,6 +152,10 @@ export default function AdminDashboardPage() {
       if (pcRes.ok) {
         const pcJson = await pcRes.json();
         setPendingCols(Array.isArray(pcJson?.data) ? pcJson.data : []);
+      }
+      if (rrRes.ok) {
+        const rrJson = await rrRes.json();
+        setRestoreRequests(Array.isArray(rrJson?.data) ? rrJson.data : []);
       }
       if (uniOptsRes.ok) {
         const optJson = await uniOptsRes.json();
@@ -345,33 +391,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  const handleExportCsv = async (entity: 'users' | 'universities' | 'colleges' | 'applications') => {
-    if (!token) return;
-    setFeedback(null);
-    try {
-      const res = await fetch(`${API_BASE_URL}/admin/export/${entity}`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!res.ok) {
-        setFeedback({ type: 'err', text: `Failed to export ${entity} CSV.` });
-        return;
-      }
-      const csv = await res.text();
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `collegenepal-${entity}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      setFeedback({ type: 'ok', text: `Exported collegenepal-${entity}.csv.` });
-    } catch {
-      setFeedback({ type: 'err', text: `Error exporting ${entity} CSV.` });
-    }
-  };
-
   return (
     <div className="mx-auto max-w-7xl space-y-8 px-4 py-10 sm:px-6 lg:px-8">
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-blue-700 p-8 text-white">
@@ -383,7 +402,7 @@ export default function AdminDashboardPage() {
             System Administrator Control Center
           </h1>
           <p className="mt-1 text-xs text-blue-100">
-            Approve universities &amp; colleges, manage users, inspect audit trails, sync PostgreSQL, and export CSV.
+            Approve universities &amp; colleges, manage users, inspect audit trails, sync PostgreSQL, and export CSV, Excel &amp; PDF.
           </p>
         </div>
 
@@ -396,18 +415,26 @@ export default function AdminDashboardPage() {
           >
             <Database className="h-3.5 w-3.5" /> Sync from PostgreSQL
           </button>
-          {(['users', 'universities', 'colleges', 'applications'] as const).map((entity) => (
-            <button
-              key={entity}
-              type="button"
-              onClick={() => void handleExportCsv(entity)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
-            >
-              <Download className="h-3.5 w-3.5" /> Export {entity} CSV
-            </button>
-          ))}
+          <button
+            type="button"
+            onClick={() => setShowExportPanel((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-3.5 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {showExportPanel ? 'Hide Export Center' : 'Export Data (CSV / Excel / PDF)'}
+          </button>
         </div>
       </div>
+
+      {showExportPanel && token && (
+        <DataExportPanel
+          token={token}
+          roleLabel="Admin"
+          datasets={ADMIN_EXPORT_DATASETS}
+          showIncludeDeleted={true}
+          onFeedback={setFeedback}
+        />
+      )}
 
       {/* Live Stats Overview */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-6">
@@ -421,7 +448,8 @@ export default function AdminDashboardPage() {
             label: 'Pending Approvals',
             val:
               (stats?.pendingApprovals?.universities ?? pendingUnis.length) +
-              (stats?.pendingApprovals?.colleges ?? pendingCols.length),
+              (stats?.pendingApprovals?.colleges ?? pendingCols.length) +
+              (stats?.pendingApprovals?.restoreRequests ?? restoreRequests.length),
           },
         ].map((item) => (
           <div
@@ -441,7 +469,7 @@ export default function AdminDashboardPage() {
         {(
           [
             ['users', `Accounts (${stats?.totals?.users ?? userMeta.total})`],
-            ['approvals', `Approvals (${pendingUnis.length + pendingCols.length})`],
+            ['approvals', `Approvals (${pendingUnis.length + pendingCols.length + restoreRequests.length})`],
             ['universities', `Universities (${stats?.totals?.universities ?? uniMeta.total})`],
             ['colleges', `Colleges (${stats?.totals?.colleges ?? colMeta.total})`],
             ['audit', `Audit Logs (${auditMeta.total || stats?.recentAuditLogs?.length || 0})`],
@@ -586,6 +614,72 @@ export default function AdminDashboardPage() {
             )}
           </section>
 
+          <section className="rounded-xl border border-amber-200 bg-white p-6 shadow-sm dark:border-amber-900/50 dark:bg-slate-900">
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+              Soft-Deleted Restore &amp; Approval Requests ({restoreRequests.length})
+            </h2>
+            <p className="text-xs text-slate-500">
+              Soft-deleted universities and colleges are locked out of their dashboards until you approve and restore their access here.
+            </p>
+
+            {restoreRequests.length === 0 ? (
+              <p className="mt-4 text-sm text-slate-500">No pending restore requests from soft-deleted institutions.</p>
+            ) : (
+              <div className="mt-4 space-y-3">
+                {restoreRequests.map((req) => (
+                  <div
+                    key={`${req.entityType}-${req.id}`}
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-amber-200/80 bg-amber-50/40 p-4 dark:border-amber-900/40 dark:bg-amber-950/20"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`rounded px-2 py-0.5 text-xs font-bold ${
+                            req.entityType === 'UNIVERSITY'
+                              ? 'bg-blue-50 text-blue-700'
+                              : 'bg-indigo-50 text-indigo-700'
+                          }`}
+                        >
+                          {req.entityType}
+                        </span>
+                        <strong className="text-slate-900 dark:text-white">{req.name}</strong>
+                        {req.email && (
+                          <span className="text-xs text-slate-500">({req.email})</span>
+                        )}
+                      </div>
+                      {req.reason && (
+                        <p className="text-xs text-slate-700 dark:text-slate-300">
+                          <strong>Reason:</strong> {req.reason}
+                        </p>
+                      )}
+                      {req.requestedAt && (
+                        <p className="text-[11px] text-slate-500">
+                          Requested: {new Date(req.requestedAt).toLocaleString()}
+                        </p>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void runAction(
+                          req.entityType === 'UNIVERSITY'
+                            ? `/admin/universities/${req.id}/restore`
+                            : `/admin/colleges/${req.id}/restore`,
+                          'POST',
+                          undefined,
+                          `Approved and restored ${req.entityType.toLowerCase()} "${req.name}".`,
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-700"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Approve &amp; Restore
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
         </div>
       )}
 
@@ -709,11 +803,10 @@ export default function AdminDashboardPage() {
         </section>
       )}
 
-      {tab === 'reviews' && <section className="panel space-y-3"><h2 className="text-xl font-bold">Reported reviews and homepage permissions</h2>
+      {tab === 'reviews' && <section className="panel space-y-3"><h2 className="text-xl font-bold">Reported reviews moderation</h2>
         {!reviewQueue.length && <p>No reviews awaiting action.</p>}
         {reviewQueue.map(r => <article className="border-t py-3" key={r.id}><strong>{r.title}</strong><p className="mb-2">{r.comment}</p>
           {r.reported && <button className="action-chip" onClick={() => runAction('/community/reviews/'+r.id+'/editorial','POST',{action:'dismiss'})}>Dismiss report</button>}
-          {r.allowFeature && !r.reported && <button className="action-chip" onClick={() => runAction('/community/reviews/'+r.id+'/editorial','POST',{action:r.featured?'unfeature':'feature'})}>{r.featured?'Remove from homepage':'Feature on homepage'}</button>}
           <button className="action-chip" onClick={() => {if(window.confirm('Hide this review from public pages?')) void runAction('/community/reviews/'+r.id,'DELETE');}}>Hide review</button>
         </article>)}</section>}
       {tab === 'colleges' && (

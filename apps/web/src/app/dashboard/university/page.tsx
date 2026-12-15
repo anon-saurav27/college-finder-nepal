@@ -13,9 +13,12 @@ import {
   Plus,
   Globe,
   Search,
+  Download,
 } from 'lucide-react';
 import { API_BASE_URL } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
+import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
+import { SoftDeletedInstitutionGate } from '@/components/SoftDeletedInstitutionGate';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -38,10 +41,44 @@ function termLabel(term: SyllabusTerm) {
   return term.title?.trim() || `${term.type === 'YEAR' ? 'Year' : 'Semester'} ${term.termNumber}`;
 }
 
+const UNIVERSITY_EXPORT_DATASETS: ExportDatasetOption[] = [
+  {
+    id: 'courses',
+    label: 'University Courses / Programs',
+    description: 'Academic degree catalog with syllabus terms, subjects, credits, and eligibility.',
+  },
+  {
+    id: 'colleges',
+    label: 'Affiliated Colleges',
+    description: 'All colleges affiliated with your university, including district and approval status.',
+  },
+  {
+    id: 'universities',
+    label: 'University Profile Data',
+    description: 'Official university profile, contact details, website, and summary counts.',
+  },
+  {
+    id: 'offerings',
+    label: 'Affiliated Course Offerings',
+    description: 'Seats, fees (NPR), scholarships, and intake months across affiliated colleges.',
+  },
+  {
+    id: 'applications',
+    label: 'Student Applications',
+    description: 'Applications submitted to your affiliated colleges with statuses and scholarships.',
+  },
+  {
+    id: 'all',
+    label: 'All University Data Bundle',
+    description: 'Combined export of your university profile, colleges, courses, offerings & applications.',
+  },
+];
+
 export default function UniversityDashboardPage() {
-  const { session } = useApp();
+  const { session, logout } = useApp();
   const [admissionsCollege, setAdmissionsCollege] = useState<string | null>(null);
   const [tab, setTab] = useState<UniTab>('programs');
+  const [showExportPanel, setShowExportPanel] = useState(false);
 
   const [university, setUniversity] = useState<any>(null);
   const [levels, setLevels] = useState<any[]>([]);
@@ -140,8 +177,8 @@ export default function UniversityDashboardPage() {
     return () => controller.abort();
   }, [isAuthorized, selectedProgramId, syllabusVersion]);
 
-  const loadDashboard = useCallback(async () => {
-    if (!isAuthorized || !token) return;
+  const loadDashboard = useCallback(async (): Promise<boolean> => {
+    if (!isAuthorized || !token) return false;
     setLoading(true);
     try {
       let profileUrl = `${API_BASE_URL}/universities/me/profile`;
@@ -172,9 +209,12 @@ export default function UniversityDashboardPage() {
         }
       }
 
-      if (!profRes.ok) return;
+      if (!profRes.ok) return Boolean(session?.user.institutionDeleted);
       const uniData = await profRes.json();
       setUniversity(uniData);
+      if (uniData?.isSoftDeleted || uniData?.deletedAt) {
+        return true;
+      }
       setUniDesc(uniData.description || '');
       setUniWebsite(uniData.website || '');
       setUniEmail(uniData.contactEmail || '');
@@ -184,8 +224,9 @@ export default function UniversityDashboardPage() {
 
       const uniProgs = Array.isArray(uniData.programs) ? uniData.programs : [];
       setSelectedProgramId(current => uniProgs.some((p: any) => p.id === current) ? current : uniProgs[0]?.id || '');
+      return false;
     } catch {
-      // Ignore
+      return Boolean(session?.user.institutionDeleted);
     } finally {
       setLoading(false);
     }
@@ -205,8 +246,14 @@ export default function UniversityDashboardPage() {
 
   const uniId = university?.id || session?.user.universityId || '';
 
+  const isSoftDeleted =
+    session?.user.role === 'UNIVERSITY' &&
+    Boolean(
+      session.user.institutionDeleted || university?.isSoftDeleted || university?.deletedAt,
+    );
+
   useEffect(() => {
-    if (!isAuthorized || !token || !uniId) return;
+    if (!isAuthorized || !token || !uniId || isSoftDeleted) return;
     const ctrl = new AbortController();
     const params = new URLSearchParams({
       page: String(colPage),
@@ -231,7 +278,7 @@ export default function UniversityDashboardPage() {
       .finally(() => setColLoading(false));
 
     return () => ctrl.abort();
-  }, [isAuthorized, token, uniId, colPage, colLimit, debouncedColQ, colStatus, colReloadTick]);
+  }, [isAuthorized, token, uniId, isSoftDeleted, colPage, colLimit, debouncedColQ, colStatus, colReloadTick]);
 
   const programs: any[] = useMemo(
     () => (Array.isArray(university?.programs) ? university.programs : []),
@@ -276,6 +323,24 @@ export default function UniversityDashboardPage() {
           </Link>
         </div>
       </div>
+    );
+  }
+
+  if (isSoftDeleted && token) {
+    return (
+      <SoftDeletedInstitutionGate
+        institutionType="UNIVERSITY"
+        institutionName={university?.name || session.user.deletedInstitutionName}
+        deletedAt={university?.deletedAt || session.user.deletedAt}
+        initialRequested={Boolean(university?.restoreRequested ?? session.user.restoreRequested)}
+        initialRequestedAt={
+          university?.restoreRequestedAt || session.user.restoreRequestedAt || null
+        }
+        initialReason={university?.restoreRequestReason || null}
+        token={token}
+        onRecheck={loadDashboard}
+        onLogout={logout}
+      />
     );
   }
 
@@ -538,20 +603,39 @@ export default function UniversityDashboardPage() {
             {programs.length} Programs • {totalAffiliatedCount} Affiliated Colleges
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setColReloadTick((t) => t + 1);
-            setSyllabusVersion(v => v + 1);
-            void loadDashboard();
-          }}
-          disabled={loading || colLoading}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading || colLoading ? 'animate-spin' : ''}`} />
-          Refresh Data
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowExportPanel((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {showExportPanel ? 'Hide Export Center' : 'Export Data (CSV / Excel / PDF)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setColReloadTick((t) => t + 1);
+              setSyllabusVersion(v => v + 1);
+              void loadDashboard();
+            }}
+            disabled={loading || colLoading}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading || colLoading ? 'animate-spin' : ''}`} />
+            Refresh Data
+          </button>
+        </div>
       </div>
+
+      {showExportPanel && token && (
+        <DataExportPanel
+          token={token}
+          roleLabel="University"
+          datasets={UNIVERSITY_EXPORT_DATASETS}
+          onFeedback={setFeedback}
+        />
+      )}
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">

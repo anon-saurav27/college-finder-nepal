@@ -12,7 +12,14 @@ export function ApplyModal({ offering }: { offering: OfferingItem }) {
   const phoneHintId = useId();
   const gpaHintId = useId();
 
-  const { session, apiOnline, addApplication, t } = useApp();
+  const { session, apiOnline, applications, refreshApplications, addApplication, t } = useApp();
+
+  const existingApplication =
+    session?.user.role === 'USER' || session?.user.role === 'ADMIN'
+      ? applications.find(
+          (a) => a.collegeProgramId === offering.id && a.status !== 'WITHDRAWN',
+        )
+      : undefined;
 
   const [fullName, setFullName] = useState(session?.user.fullName || '');
   const [email, setEmail] = useState(session?.user.email || '');
@@ -156,6 +163,13 @@ export function ApplyModal({ offering }: { offering: OfferingItem }) {
     setIsSubmitting(true);
 
     try {
+      if (existingApplication) {
+        setErrorMsg(
+          `You have already applied for this course (Status: ${existingApplication.status}). Multiple applications for the same course are not allowed.`,
+        );
+        return;
+      }
+
       const hasLiveSession = Boolean(
         session?.accessToken && session.accessToken !== 'demo-jwt-token',
       );
@@ -193,6 +207,9 @@ export function ApplyModal({ offering }: { offering: OfferingItem }) {
         });
 
         if (!res.ok) {
+          if (res.status === 409) {
+            void refreshApplications();
+          }
           const errBody = await res.json().catch(() => ({}));
           const detail = Array.isArray(errBody?.errors)
             ? errBody.errors.map((x: any) => x.message).join('; ')
@@ -242,15 +259,35 @@ export function ApplyModal({ offering }: { offering: OfferingItem }) {
 
   return (
     <>
-      <button
-        type="button"
-        onClick={openModal}
-        data-testid="apply-here-btn"
-        className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-md hover:bg-blue-700 transition"
-      >
-        <Send className="h-4 w-4" />
-        <span>{t('applyHere')}</span>
-      </button>
+      {existingApplication ? (
+        <div className="inline-flex flex-wrap items-center gap-2">
+          <span
+            data-testid="already-applied-badge"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/50 dark:text-emerald-300"
+          >
+            <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+            <span>
+              Already Applied • {existingApplication.status.replace('_', ' ')}
+            </span>
+          </span>
+          <Link
+            href="/dashboard/student"
+            className="inline-flex items-center justify-center rounded-xl border border-blue-200 bg-white px-4 py-3 text-xs font-bold text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+          >
+            View Application
+          </Link>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={openModal}
+          data-testid="apply-here-btn"
+          className="inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 px-6 py-3.5 text-sm font-bold text-white shadow-md hover:bg-blue-700 transition"
+        >
+          <Send className="h-4 w-4" />
+          <span>{t('applyHere')}</span>
+        </button>
+      )}
 
       <dialog
         ref={dialogRef}
@@ -302,6 +339,38 @@ export function ApplyModal({ offering }: { offering: OfferingItem }) {
                 >
                   Create Student Account
                 </Link>
+              </div>
+            </div>
+          ) : existingApplication && !submittedSuccess ? (
+            <div
+              role="status"
+              data-testid="already-applied-dialog-panel"
+              className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-emerald-950 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200"
+            >
+              <div className="flex items-center gap-2 font-bold text-emerald-800 dark:text-emerald-300">
+                <CheckCircle2 className="h-5 w-5 text-emerald-600" />
+                <span>Application Already Submitted</span>
+              </div>
+              <p className="mt-2 text-xs leading-relaxed">
+                Application #{existingApplication.id.slice(0, 8)} already submitted for{' '}
+                <strong>{existingApplication.preferredIntake}</strong> intake — Status:{' '}
+                <strong>{existingApplication.status.replace('_', ' ')}</strong>. You cannot submit multiple applications for the same course.
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <Link
+                  href="/dashboard/student"
+                  onClick={closeModal}
+                  className="rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  View Application
+                </Link>
+                <button
+                  type="button"
+                  onClick={closeModal}
+                  className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                >
+                  Close
+                </button>
               </div>
             </div>
           ) : submittedSuccess ? (

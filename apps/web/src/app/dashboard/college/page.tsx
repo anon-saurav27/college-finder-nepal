@@ -14,18 +14,56 @@ import {
   ImagePlus,
   Home as HomeIcon,
   Search,
+  Download,
 } from 'lucide-react';
 import { API_BASE_URL, formatNpr } from '@/lib/api-data';
 import { mapApiApplication, SubmittedApplicationItem, useApp } from '@/components/AppProvider';
+import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
+import { SoftDeletedInstitutionGate } from '@/components/SoftDeletedInstitutionGate';
 import { PaginationBar } from '@/components/PaginationBar';
 import { AwardSummary, CollegeAwardApproval } from '@/components/AdmissionAward';
+import {
+  CollegeScholarshipEditor,
+  mapApiScholarshipsToDrafts,
+  ScholarshipTierDraft,
+  toScholarshipPayload,
+} from '@/components/CollegeScholarshipEditor';
 import type { AdmissionAward } from '@collegenepal/shared';
 
 type CollegeTab = 'offerings' | 'applications' | 'engagement' | 'analytics' | 'profile';
 
+const COLLEGE_EXPORT_DATASETS: ExportDatasetOption[] = [
+  {
+    id: 'courses',
+    label: 'College Courses & Fees',
+    description: 'All course offerings, seats, fee structures (NPR), scholarships, GPA cutoffs & intakes.',
+  },
+  {
+    id: 'colleges',
+    label: 'College Profile Data',
+    description: 'Your college directory record, province/district location, hostel info, and contact details.',
+  },
+  {
+    id: 'universities',
+    label: 'Affiliated University Data',
+    description: 'Official directory details of your affiliated university.',
+  },
+  {
+    id: 'applications',
+    label: 'Received Applications',
+    description: 'Applicant records, GPA, admission statuses, awarded scholarships & rejection remarks.',
+  },
+  {
+    id: 'all',
+    label: 'All College Data Bundle',
+    description: 'Combined workbook/report of your college profile, university, courses & applications.',
+  },
+];
+
 export default function CollegeDashboardPage() {
-  const { session, updateApplicationStatusLocal } = useApp();
+  const { session, logout, updateApplicationStatusLocal } = useApp();
   const [tab, setTab] = useState<CollegeTab>('offerings');
+  const [showExportPanel, setShowExportPanel] = useState(false);
 
   const [college, setCollege] = useState<any>(null);
   const [eligiblePrograms, setEligiblePrograms] = useState<any[]>([]);
@@ -33,6 +71,8 @@ export default function CollegeDashboardPage() {
   const [inboxState, setInboxState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [notesByApp, setNotesByApp] = useState<Record<string, string>>({});
+  const [rejectingAppId, setRejectingAppId] = useState<string | null>(null);
+  const [rejectionRemarksByApp, setRejectionRemarksByApp] = useState<Record<string, string>>({});
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -57,8 +97,10 @@ export default function CollegeDashboardPage() {
   const [minGpa, setMinGpa] = useState('2.4');
   const [entranceExam, setEntranceExam] = useState('University Entrance Exam');
   const [careerProspects, setCareerProspects] = useState('Software Engineer, Systems Analyst, Project Lead.');
-  const [schTitle, setSchTitle] = useState('');
-  const [schPct, setSchPct] = useState('50');
+  const [newOfferingTiers, setNewOfferingTiers] = useState<ScholarshipTierDraft[]>([]);
+  const [editingSchOfferingId, setEditingSchOfferingId] = useState<string | null>(null);
+  const [editingSchTiers, setEditingSchTiers] = useState<ScholarshipTierDraft[]>([]);
+  const [savingSchOffering, setSavingSchOffering] = useState(false);
 
   // College Profile & Hostel edit state
   const [desc, setDesc] = useState('');
@@ -88,8 +130,8 @@ export default function CollegeDashboardPage() {
     token && token !== 'demo-jwt-token' && (session?.user.role === 'COLLEGE' || session?.user.role === 'ADMIN'),
   );
 
-  const loadDashboard = useCallback(async () => {
-    if (!isLiveAuthorized || !token) return;
+  const loadDashboard = useCallback(async (): Promise<boolean> => {
+    if (!isLiveAuthorized || !token) return false;
     setLoading(true);
     try {
       let profileUrl = `${API_BASE_URL}/colleges/me/profile`;
@@ -107,6 +149,9 @@ export default function CollegeDashboardPage() {
       if (!profRes.ok) throw new Error('Could not load the college profile.');
       const colData = await profRes.json();
       setCollege(colData);
+      if (colData?.isSoftDeleted || colData?.deletedAt) {
+        return true;
+      }
 
       setDesc(colData.description || '');
       setAddress(colData.address || '');
@@ -171,8 +216,10 @@ export default function CollegeDashboardPage() {
       } else {
         setInboxState('error');
       }
+      return false;
     } catch {
       setInboxState('error');
+      return Boolean(session?.user.institutionDeleted);
     } finally {
       setLoading(false);
     }
@@ -254,6 +301,26 @@ export default function CollegeDashboardPage() {
     );
   }
 
+  const isSoftDeleted =
+    session.user.role === 'COLLEGE' &&
+    Boolean(session.user.institutionDeleted || college?.isSoftDeleted || college?.deletedAt);
+
+  if (isSoftDeleted && token) {
+    return (
+      <SoftDeletedInstitutionGate
+        institutionType="COLLEGE"
+        institutionName={college?.name || session.user.deletedInstitutionName}
+        deletedAt={college?.deletedAt || session.user.deletedAt}
+        initialRequested={Boolean(college?.restoreRequested ?? session.user.restoreRequested)}
+        initialRequestedAt={college?.restoreRequestedAt || session.user.restoreRequestedAt || null}
+        initialReason={college?.restoreRequestReason || null}
+        token={token}
+        onRecheck={loadDashboard}
+        onLogout={logout}
+      />
+    );
+  }
+
   const collegeId = college?.id || session.user.collegeId || '';
 
   const handleAddOffering = async (e: React.FormEvent) => {
@@ -290,17 +357,8 @@ export default function CollegeDashboardPage() {
             otherFees: 0,
             currency: 'NPR',
           },
-          ...(schTitle.trim()
-            ? {
-                scholarships: [
-                  {
-                    title: schTitle.trim(),
-                    type: 'Merit & Need',
-                    criteria: 'University entrance rank and academic merit',
-                    percentage: Number(schPct || 50),
-                  },
-                ],
-              }
+          ...(toScholarshipPayload(newOfferingTiers).length > 0
+            ? { scholarships: toScholarshipPayload(newOfferingTiers) }
             : {}),
         }),
       });
@@ -320,37 +378,101 @@ export default function CollegeDashboardPage() {
         type: 'ok',
         text: `Program offering saved to PostgreSQL for "${data?.program?.name || 'Program'}".`,
       });
-      setSchTitle('');
+      setNewOfferingTiers([]);
       await loadDashboard();
     } catch {
       setFeedback({ type: 'err', text: 'Network error saving program offering.' });
     }
   };
 
+  const handleSaveOfferingScholarships = async (offeringId: string) => {
+    if (!token || !collegeId) return;
+    setSavingSchOffering(true);
+    setFeedback(null);
+    try {
+      const payload = toScholarshipPayload(editingSchTiers);
+      const res = await fetch(`${API_BASE_URL}/colleges/${collegeId}/programs/${offeringId}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ scholarships: payload }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = Array.isArray(data?.errors)
+          ? data.errors.map((x: any) => x.message).join('; ')
+          : '';
+        setFeedback({
+          type: 'err',
+          text: detail || data?.message || `Failed to update scholarship rules (${res.status}).`,
+        });
+        return;
+      }
+      setEditingSchOfferingId(null);
+      setFeedback({
+        type: 'ok',
+        text: `Updated ${payload.length} scholarship rule${payload.length === 1 ? '' : 's'} for "${data?.program?.name || 'course'}".`,
+      });
+      await loadDashboard();
+    } catch {
+      setFeedback({ type: 'err', text: 'Network error updating course scholarships.' });
+    } finally {
+      setSavingSchOffering(false);
+    }
+  };
+
   const handleStatusChange = async (
     application: SubmittedApplicationItem,
-    status: 'UNDER_REVIEW' | 'ACCEPTED',
+    status: 'UNDER_REVIEW' | 'ACCEPTED' | 'REJECTED',
     award?: AdmissionAward,
+    rejectionRemarks?: string,
   ) => {
     if (status === 'ACCEPTED' && !window.confirm(
       `Approve ${application.fullName} for ${application.offering.program.name} (${application.preferredIntake}) and notify them in EduPool?` +
         (award ? ` Program fee payable: ${award.currency} ${award.payable.toLocaleString('en-NP')}.` : ''),
     )) return;
+    if (status === 'REJECTED' && !window.confirm(
+      `Reject ${application.fullName} for ${application.offering.program.name} (${application.preferredIntake})?`,
+    )) return;
     const appId = application.id;
     setUpdatingId(appId);
     setFeedback(null);
     try {
-      const res = await updateApplicationStatusLocal(appId, status, notesByApp[appId], award);
+      const trimmedRemarks = rejectionRemarks?.trim() || undefined;
+      const res = await updateApplicationStatusLocal(
+        appId,
+        status,
+        notesByApp[appId],
+        award,
+        trimmedRemarks,
+      );
       if (!res.ok) {
         setFeedback({ type: 'err', text: res.error || 'Failed to update application status.' });
         return;
       }
-      setInboxApps((rows) => rows.map((row) => row.id === appId ? { ...row, status, ...(award && { award }) } : row));
+      setRejectingAppId((prev) => (prev === appId ? null : prev));
+      setInboxApps((rows) =>
+        rows.map((row) =>
+          row.id === appId
+            ? {
+                ...row,
+                status,
+                ...(award && { award }),
+                ...(status === 'REJECTED' ? { rejectionRemarks: trimmedRemarks || null } : {}),
+              }
+            : row,
+        ),
+      );
       setFeedback({
         type: 'ok',
-        text: status === 'ACCEPTED'
-          ? 'Application approved. The student can see the decision and course details in EduPool.'
-          : 'Application marked under review.',
+        text:
+          status === 'ACCEPTED'
+            ? 'Application approved. The student can see the decision and course details in EduPool.'
+            : status === 'REJECTED'
+              ? 'Application rejected. The student has been notified of the decision.'
+              : 'Application marked under review.',
       });
       await loadDashboard();
     } finally {
@@ -448,16 +570,35 @@ export default function CollegeDashboardPage() {
             <strong>{college?.affiliationStatus || 'APPROVED'}</strong>
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => void loadDashboard()}
-          disabled={loading}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh Data
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowExportPanel((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <Download className="h-3.5 w-3.5" />
+            {showExportPanel ? 'Hide Export Center' : 'Export Data (CSV / Excel / PDF)'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadDashboard()}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-white/15 px-4 py-2 text-xs font-bold text-white hover:bg-white/25"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh Data
+          </button>
+        </div>
       </div>
+
+      {showExportPanel && token && (
+        <DataExportPanel
+          token={token}
+          roleLabel="College"
+          datasets={COLLEGE_EXPORT_DATASETS}
+          onFeedback={setFeedback}
+        />
+      )}
 
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
@@ -640,20 +781,7 @@ export default function CollegeDashboardPage() {
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              <div>
-                <label htmlFor="col-sch" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Scholarship Title (Optional)
-                </label>
-                <input
-                  id="col-sch"
-                  type="text"
-                  placeholder="e.g. Merit Waiver"
-                  value={schTitle}
-                  onChange={(e) => setSchTitle(e.target.value)}
-                  className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                />
-              </div>
-              <div className="sm:col-span-2">
+              <div className="sm:col-span-3">
                 <label htmlFor="col-career" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
                   Career Prospects
                 </label>
@@ -665,22 +793,13 @@ export default function CollegeDashboardPage() {
                   className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
                 />
               </div>
-              {schTitle.trim() && (
-                <div>
-                  <label htmlFor="col-sch-pct" className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
-                    Scholarship %
-                  </label>
-                  <input
-                    id="col-sch-pct"
-                    type="number"
-                    min={0}
-                    max={100}
-                    value={schPct}
-                    onChange={(e) => setSchPct(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
-                  />
-                </div>
-              )}
+              <div className="sm:col-span-3">
+                <CollegeScholarshipEditor
+                  tiers={newOfferingTiers}
+                  onChange={setNewOfferingTiers}
+                  courseSeats={Number(seats || 0)}
+                />
+              </div>
 
               <div className="sm:col-span-3 flex items-center justify-between pt-2">
                 <span className="text-xs text-slate-500">
@@ -720,31 +839,87 @@ export default function CollegeDashboardPage() {
               </p>
             ) : (
               <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
-                {pagedOfferings.map((off) => (
-                  <div
-                    key={off.id}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 p-4 dark:border-slate-800"
-                  >
-                    <div>
-                      <div className="font-bold text-slate-900 dark:text-white">
-                        {off.program?.name || off.programName}
-                      </div>
-                      <div className="text-xs text-slate-500">
-                        Seats: {off.seats} • Fee:{' '}
-                        {formatNpr(
-                          off.feeStructure?.totalEstimatedFee ?? off.totalEstimatedFee ?? 0,
-                        )}{' '}
-                        • {off.status}
-                      </div>
-                    </div>
-                    <Link
-                      href={`/offerings/${off.id}`}
-                      className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                {pagedOfferings.map((off) => {
+                  const tiers = Array.isArray(off.scholarships) ? off.scholarships : [];
+                  const totalSchSeats = tiers.reduce(
+                    (sum: number, s: any) => sum + (Number(s.seatsCount) > 0 ? Number(s.seatsCount) : 0),
+                    0,
+                  );
+                  const isEditing = editingSchOfferingId === off.id;
+                  return (
+                    <div
+                      key={off.id}
+                      className={`rounded-xl border border-slate-200 p-4 dark:border-slate-800 ${
+                        isEditing ? 'md:col-span-2' : ''
+                      }`}
                     >
-                      View Page
-                    </Link>
-                  </div>
-                ))}
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="font-bold text-slate-900 dark:text-white">
+                            {off.program?.name || off.programName}
+                          </div>
+                          <div className="text-xs text-slate-500">
+                            Seats: {off.seats} • Fee:{' '}
+                            {formatNpr(
+                              off.feeStructure?.totalEstimatedFee ?? off.totalEstimatedFee ?? 0,
+                            )}{' '}
+                            • {off.status}
+                            {totalSchSeats > 0 ? ` • ${totalSchSeats} scholarship seats` : ''}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingSchOfferingId(null);
+                              } else {
+                                setEditingSchOfferingId(off.id);
+                                setEditingSchTiers(mapApiScholarshipsToDrafts(tiers));
+                              }
+                            }}
+                            className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
+                          >
+                            {isEditing ? 'Close Rules' : `Scholarships (${tiers.length})`}
+                          </button>
+                          <Link
+                            href={`/offerings/${off.id}`}
+                            className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-bold text-blue-700 hover:bg-blue-100"
+                          >
+                            View Page
+                          </Link>
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                          <CollegeScholarshipEditor
+                            tiers={editingSchTiers}
+                            onChange={setEditingSchTiers}
+                            courseSeats={Number(off.seats || 0)}
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingSchOfferingId(null)}
+                              className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingSchOffering}
+                              onClick={() => handleSaveOfferingScholarships(off.id)}
+                              className="rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
+                            >
+                              {savingSchOffering ? 'Saving...' : 'Save Scholarship Rules'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -892,10 +1067,23 @@ export default function CollegeDashboardPage() {
                       </td>
                       <td className="p-3 align-top space-y-2">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-700">
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                              app.status === 'ACCEPTED'
+                                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                                : app.status === 'REJECTED' || app.status === 'WITHDRAWN'
+                                  ? 'bg-red-50 text-red-700 dark:bg-red-950/60 dark:text-red-300'
+                                  : 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                            }`}
+                          >
                             {app.status}
                           </span>
                         </div>
+                        {app.status === 'REJECTED' && app.rejectionRemarks && (
+                          <div className="rounded-lg border border-red-200 bg-red-50/70 px-2.5 py-1.5 text-xs text-red-800 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-200">
+                            <strong>Rejection remarks:</strong> {app.rejectionRemarks}
+                          </div>
+                        )}
                         <input
                           type="text"
                           placeholder="Internal admission notes..."
@@ -931,7 +1119,65 @@ export default function CollegeDashboardPage() {
                               Mark under review
                             </button>
                           )}
+                          {['SUBMITTED', 'UNDER_REVIEW'].includes(app.status) && rejectingAppId !== app.id && (
+                            <button
+                              type="button"
+                              disabled={updatingId !== null}
+                              onClick={() => setRejectingAppId(app.id)}
+                              className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm font-semibold text-red-700 hover:bg-red-100 disabled:opacity-50 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-300"
+                            >
+                              Reject application
+                            </button>
+                          )}
                         </div>
+                        {['SUBMITTED', 'UNDER_REVIEW'].includes(app.status) && rejectingAppId === app.id && (
+                          <div className="space-y-2 rounded-xl border border-red-200 bg-red-50/60 p-3 dark:border-red-900/50 dark:bg-red-950/30">
+                            <label
+                              htmlFor={`reject-remarks-${app.id}`}
+                              className="block text-[11px] font-semibold text-red-800 dark:text-red-300"
+                            >
+                              Rejection remarks (optional)
+                            </label>
+                            <textarea
+                              id={`reject-remarks-${app.id}`}
+                              rows={2}
+                              value={rejectionRemarksByApp[app.id] ?? ''}
+                              onChange={(e) =>
+                                setRejectionRemarksByApp((prev) => ({
+                                  ...prev,
+                                  [app.id]: e.target.value,
+                                }))
+                              }
+                              placeholder="Optional reason shown to the student (leave blank if not needed)..."
+                              className="w-full rounded-lg border border-red-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 dark:border-red-900/60 dark:bg-slate-900 dark:text-slate-100"
+                            />
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={updatingId !== null}
+                                onClick={() =>
+                                  void handleStatusChange(
+                                    app,
+                                    'REJECTED',
+                                    undefined,
+                                    rejectionRemarksByApp[app.id],
+                                  )
+                                }
+                                className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-50"
+                              >
+                                Confirm Reject
+                              </button>
+                              <button
+                                type="button"
+                                disabled={updatingId !== null}
+                                onClick={() => setRejectingAppId(null)}
+                                className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   ))}

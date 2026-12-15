@@ -184,13 +184,27 @@ export class CommunityService {
     const q = this.prisma.state.collegeQuestions.find((item) => item.id === questionId);
     if (!q) throw new NotFoundException('Question not found');
 
-    if (actor.role === UserRole.COLLEGE && actor.collegeId !== q.collegeId) {
-      throw new ForbiddenException(
-        'Object-level authorization denied: Colleges can only answer questions for their own campus.',
-      );
+    if (actor.role === UserRole.COLLEGE) {
+      if (actor.collegeId !== q.collegeId) {
+        throw new ForbiddenException(
+          'Object-level authorization denied: Colleges can only answer questions for their own campus.',
+        );
+      }
+      const owned = this.prisma.state.colleges.find((c) => c.id === q.collegeId);
+      if (!owned || owned.deletedAt || owned.approvalStatus !== ApprovalStatus.APPROVED) {
+        throw new ForbiddenException(
+          'Your college account is soft-deleted or pending administrator approval.',
+        );
+      }
     }
     if (actor.role === UserRole.UNIVERSITY) {
-      const col = this.prisma.state.colleges.find((c) => c.id === q.collegeId);
+      const uni = this.prisma.state.universities.find((u) => u.id === actor.universityId);
+      if (!uni || uni.deletedAt || uni.approvalStatus !== ApprovalStatus.APPROVED) {
+        throw new ForbiddenException(
+          'Your university account is soft-deleted or pending administrator approval.',
+        );
+      }
+      const col = this.prisma.state.colleges.find((c) => c.id === q.collegeId && !c.deletedAt);
       if (!col || col.universityId !== actor.universityId) {
         throw new ForbiddenException('You can only answer questions for affiliated colleges.');
       }

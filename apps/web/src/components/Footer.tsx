@@ -1,10 +1,10 @@
-﻿import Link from 'next/link';
+import Link from 'next/link';
 
 const groups = [
   { title: 'Student resources', links: [
     ['Course directory', '/programs'], ['Compare colleges', '/compare/colleges'],
     ['Campus map', '/map'],
-    ['Compare courses', '/compare'], ['Scholarships', '/scholarships'], ['Course matcher', '/matcher'],
+    ['Compare courses', '/compare'], ['Scholarships', '/scholarships'],
   ] },
   { title: 'Accounts', links: [
     ['Create a student account', '/register'], ['College login', '/login/college'],

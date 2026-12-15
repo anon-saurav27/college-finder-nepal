@@ -415,6 +415,9 @@ model Scholarship {
   type             String
   criteria         String
   percentage       Float
+  seatsCount       Int?
+  minGpa           Float?
+  meritTier        String?
   deadline         DateTime?
 
   collegeProgram   CollegeProgram @relation(fields: [collegeProgramId], references: [id], onDelete: Cascade)
@@ -439,6 +442,7 @@ model Application {
   consentGiven         Boolean                    @default(true)
   status               ApplicationStatus          @default(SUBMITTED)
   collegeInternalNotes String?
+  rejectionRemarks     String?
   award                Json?
   deletedAt            DateTime?
   createdAt            DateTime                   @default(now())

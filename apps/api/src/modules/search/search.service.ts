@@ -5,6 +5,7 @@ import {
   MAX_COMPARE_PROGRAMS,
   MAX_PAGINATION_LIMIT,
   MatcherQueryInput,
+  matchesNepalDistrict,
   SearchFilterQuery,
 } from '@collegenepal/shared';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -209,13 +210,14 @@ export class SearchService {
     const levelById = idx.levelById;
     const feeByCpId = idx.feeByCpId;
     const hostelByColId = idx.hostelByColId;
-    const provById = idx.provinceById;
-    const cityById = idx.cityById;
     const schCpIds = idx.schCpIds;
 
     const trimmedQ = query.q?.trim() || '';
     const provFilter = (query as any).province
       ? String((query as any).province).toLowerCase().trim()
+      : '';
+    const districtFilter = (query as any).district
+      ? String((query as any).district).toLowerCase().trim()
       : '';
     const cityFilter = (query as any).city ? String((query as any).city).toLowerCase().trim() : '';
     const accFilter = (query as any).accreditation
@@ -245,19 +247,26 @@ export class SearchService {
       if (query.districtId && college.districtId !== query.districtId) continue;
       if (query.cityId && college.cityId !== query.cityId) continue;
 
-      const provObj = college.provinceId ? provById.get(college.provinceId) : null;
-      const cityObj = college.cityId ? cityById.get(college.cityId) : null;
+      const loc = idx.resolvedLocationByColId.get(college.id) || {
+        provinceName: '',
+        districtName: '',
+        cityName: '',
+      };
 
       if (
         provFilter &&
-        !`${provObj?.name || ''} ${college.address || ''}`.toLowerCase().includes(provFilter)
+        !loc.provinceName.toLowerCase().includes(provFilter)
       ) {
+        continue;
+      }
+
+      if (districtFilter && !matchesNepalDistrict(loc, college.address, districtFilter)) {
         continue;
       }
 
       if (
         cityFilter &&
-        !`${cityObj?.name || ''} ${college.address || ''}`.toLowerCase().includes(cityFilter)
+        !`${loc.cityName} ${loc.districtName} ${college.address || ''}`.toLowerCase().includes(cityFilter)
       ) {
         continue;
       }
@@ -307,7 +316,8 @@ export class SearchService {
           program.code,
           college.name,
           university.name,
-          cityObj?.name || '',
+          loc.cityName,
+          loc.districtName,
           college.address || '',
           program.description || '',
         ].join(' ');
@@ -407,8 +417,11 @@ export class SearchService {
     for (const c of this.prisma.state.colleges) {
       if (c.deletedAt || c.approvalStatus !== ApprovalStatus.APPROVED) continue;
       const uni = idx.uniById.get(c.universityId);
-      const city = c.cityId ? idx.cityById.get(c.cityId)?.name : null;
-      const sc = scoreText(c.name, `${city || ''} ${c.address || ''} ${uni?.name || ''}`);
+      const loc = idx.resolvedLocationByColId.get(c.id);
+      const sc = scoreText(
+        c.name,
+        `${loc?.cityName || ''} ${loc?.districtName || ''} ${c.address || ''} ${uni?.name || ''}`,
+      );
       if (sc <= 0) continue;
       colHits.push({
         score: sc,
@@ -416,7 +429,7 @@ export class SearchService {
           id: c.id,
           name: c.name,
           slug: c.slug,
-          cityName: city || c.address || 'Nepal',
+          cityName: c.address || loc?.cityName || 'Nepal',
           universityName: uni?.name || 'Affiliated College',
           offeringCount: idx.cpCountByColId.get(c.id) || 0,
         },
@@ -595,8 +608,6 @@ export class SearchService {
     const levelById = idx.levelById;
     const feeByCpId = idx.feeByCpId;
     const hostelByColId = idx.hostelByColId;
-    const provById = idx.provinceById;
-    const cityById = idx.cityById;
     const schByCpId = idx.schByCpId;
 
     const INTEREST_KEYWORDS: Record<string, string[]> = {
@@ -810,16 +821,15 @@ export class SearchService {
       }
 
       // 5. Location Fit (0 - 10 pts)
-      const provObj = college.provinceId ? provById.get(college.provinceId) : null;
-      const cityObj = college.cityId ? cityById.get(college.cityId) : null;
+      const loc = idx.resolvedLocationByColId.get(college.id);
       let locationScore = 8;
       if (provNeedle || cityNeedle) {
-        const locHay = `${provObj?.name || ''} ${cityObj?.name || ''} ${college.address || ''}`.toLowerCase();
+        const locHay = `${loc?.provinceName || ''} ${loc?.districtName || ''} ${loc?.cityName || ''} ${college.address || ''}`.toLowerCase();
         const provMatch = !provNeedle || provNeedle === 'all' || locHay.includes(provNeedle);
         const cityMatch = !cityNeedle || locHay.includes(cityNeedle);
         if (provMatch && cityMatch) {
           locationScore = 10;
-          reasons.push(`Located in ${cityObj?.name || provObj?.name || 'preferred region'}`);
+          reasons.push(`Located in ${college.address || loc?.cityName || loc?.provinceName || 'preferred region'}`);
         } else {
           locationScore = 2;
         }

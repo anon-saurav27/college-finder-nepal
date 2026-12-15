@@ -10,6 +10,8 @@ import {
   ApprovalStatus,
   CollegeProgramStatus,
   DocumentType,
+  ResolvedNepalLocation,
+  resolveNepalLocation,
   StructureType,
   TermType,
   UserRole,
@@ -227,6 +229,9 @@ export interface ScholarshipRecord {
   type: string;
   criteria: string;
   percentage: number;
+  seatsCount: number | null;
+  minGpa: number | null;
+  meritTier: string | null;
   deadline: Date | null;
 }
 
@@ -250,6 +255,7 @@ export interface ApplicationRecord {
   consentGiven: boolean;
   status: ApplicationStatus;
   collegeInternalNotes: string | null;
+  rejectionRemarks?: string | null;
   deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -488,6 +494,7 @@ export interface CatalogIndex {
   provinceById: Map<string, ProvinceRecord>;
   districtById: Map<string, DistrictRecord>;
   cityById: Map<string, CityRecord>;
+  resolvedLocationByColId: Map<string, ResolvedNepalLocation>;
   cpById: Map<string, CollegeProgramRecord>;
   feeByCpId: Map<string, FeeStructureRecord>;
   hostelByColId: Map<string, HostelRecord>;
@@ -616,6 +623,18 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
     const cityById = new Map<string, CityRecord>();
     for (const c of this.state.cities) cityById.set(c.id, c);
 
+    const resolvedLocationByColId = new Map<string, ResolvedNepalLocation>();
+    for (const c of this.state.colleges) {
+      resolvedLocationByColId.set(
+        c.id,
+        resolveNepalLocation(c.address, {
+          provinceName: c.provinceId ? provinceById.get(c.provinceId)?.name : null,
+          districtName: c.districtId ? districtById.get(c.districtId)?.name : null,
+          cityName: c.cityId ? cityById.get(c.cityId)?.name : null,
+        }),
+      );
+    }
+
     const cpById = new Map<string, CollegeProgramRecord>();
     const cpCountByColId = new Map<string, number>();
     for (const cp of this.state.collegePrograms) {
@@ -676,6 +695,7 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       provinceById,
       districtById,
       cityById,
+      resolvedLocationByColId,
       cpById,
       feeByCpId,
       hostelByColId,

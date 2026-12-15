@@ -4,9 +4,11 @@ import React, { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { MapPin, Search, Star, X } from 'lucide-react';
+import { getDistrictsForProvince } from '@collegenepal/shared';
 import { API_BASE_URL } from '@/lib/api-data';
 import { CollegeActions } from '@/components/CollegeLibrary';
 import { AccreditationBadges } from '@/components/AccreditationBadges';
+import { DistrictSelect } from '@/components/DistrictSelect';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -17,8 +19,10 @@ function CollegesDirectoryContent() {
   const [q, setQ] = useState(searchParams.get('q') || '');
   const [universityId, setUniversityId] = useState(searchParams.get('universityId') || '');
   const [province, setProvince] = useState(searchParams.get('province') || '');
+  const [district, setDistrict] = useState(searchParams.get('district') || '');
   const [city, setCity] = useState(searchParams.get('city') || '');
   const [accreditation, setAccreditation] = useState(searchParams.get('accreditation') || '');
+  const [maxBudget, setMaxBudget] = useState(searchParams.get('maxBudget') || '');
   const [hostelOnly, setHostelOnly] = useState(searchParams.get('hostelAvailable') === 'true');
   const [scholarshipOnly, setScholarshipOnly] = useState(
     searchParams.get('scholarshipAvailable') === 'true',
@@ -67,8 +71,10 @@ function CollegesDirectoryContent() {
     if (debouncedQ.trim()) qs.set('q', debouncedQ.trim());
     if (universityId) qs.set('universityId', universityId);
     if (province) qs.set('province', province);
+    if (district) qs.set('district', district);
     if (city) qs.set('city', city);
     if (accreditation) qs.set('accreditation', accreditation);
+    if (maxBudget) qs.set('maxBudget', maxBudget);
     if (hostelOnly) qs.set('hostelAvailable', 'true');
     if (scholarshipOnly) qs.set('scholarshipAvailable', 'true');
 
@@ -104,15 +110,17 @@ function CollegesDirectoryContent() {
       active = false;
       controller.abort();
     };
-  }, [debouncedQ, universityId, province, city, accreditation, hostelOnly, scholarshipOnly, sortOption, page, limit, extra, attempt]);
+  }, [debouncedQ, universityId, province, district, city, accreditation, maxBudget, hostelOnly, scholarshipOnly, sortOption, page, limit, extra, attempt]);
 
   const clearAll = () => {
     setExtra({districtId:'',course:'',level:'',institutionType:'',minFee:'',maxFee:''});
     setQ('');
     setUniversityId('');
     setProvince('');
+    setDistrict('');
     setCity('');
     setAccreditation('');
+    setMaxBudget('');
     setHostelOnly(false);
     setScholarshipOnly(false);
     setSortOption('offering_desc');
@@ -132,7 +140,7 @@ function CollegesDirectoryContent() {
 
         {/* Multi-Facet Filter Bar */}
         <div className="mt-6 space-y-3 rounded-2xl border border-slate-200/80 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <div className="relative lg:col-span-2">
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
@@ -166,7 +174,18 @@ function CollegesDirectoryContent() {
             <select
               aria-label="Province" value={province}
               onChange={(e) => {
-                setProvince(e.target.value); setCity(''); updateFilter('districtId','');
+                const nextProv = e.target.value;
+                setProvince(nextProv);
+                setCity('');
+                updateFilter('districtId', '');
+                if (
+                  district &&
+                  !getDistrictsForProvince(nextProv).some(
+                    (d) => d.district.toLowerCase() === district.toLowerCase(),
+                  )
+                ) {
+                  setDistrict('');
+                }
                 setPage(1);
               }}
               className="min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
@@ -174,22 +193,55 @@ function CollegesDirectoryContent() {
               <option value="">All Provinces</option>
               {locations.map(p => <option key={p.name}>{p.name}</option>)}
             </select>
+
+            <select
+              aria-label="Max Budget (NPR)"
+              value={maxBudget}
+              onChange={(e) => {
+                setMaxBudget(e.target.value);
+                setPage(1);
+              }}
+              className="min-w-0 rounded-xl border border-slate-200 px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+            >
+              <option value="">Any Budget (NPR)</option>
+              <option value="350000">Under NPR 3,50,000</option>
+              <option value="600000">Under NPR 6,00,000</option>
+              <option value="900000">Under NPR 9,00,000</option>
+              <option value="1200000">Under NPR 12,00,000</option>
+              <option value="1500000">Under NPR 15,00,000</option>
+            </select>
           </div>
 
-          <details className="text-sm" open={Boolean(city || accreditation || hostelOnly || scholarshipOnly || Object.values(extra).some(Boolean)) || undefined}>
+          <details className="text-sm" open={Boolean(district || city || accreditation || hostelOnly || scholarshipOnly || Object.values(extra).some(Boolean)) || undefined}>
             <summary className="cursor-pointer font-semibold text-blue-700 dark:text-blue-300">More filters</summary>
             <div className="mt-3 grid gap-3 sm:grid-cols-3">
+              <div>
+                <span className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                  District
+                </span>
+                <DistrictSelect
+                  province={province}
+                  value={district}
+                  onChange={(d) => {
+                    setDistrict(d);
+                    updateFilter('districtId', '');
+                    setCity('');
+                    setPage(1);
+                  }}
+                  className="mt-1"
+                />
+              </div>
               <label>
                 City
                 <select className="filter-input" value={city} onChange={event => {
                   setCity(event.target.value);
+                  setDistrict('');
                   setPage(1);
                 }}>
                   <option value="">All cities</option>
                   {cities.map(name => <option key={name}>{name}</option>)}
                 </select>
               </label>
-              <label>District<select className="filter-input" value={extra.districtId} onChange={e => { updateFilter('districtId',e.target.value); setCity(''); }}><option value="">All districts</option>{districts.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}</select></label>
               <label>Course<input className="filter-input" value={extra.course} onChange={e => updateFilter('course',e.target.value)} placeholder="Name or code"/></label>
               <label>Degree level<select className="filter-input" value={extra.level} onChange={e => updateFilter('level',e.target.value)}><option value="">All levels</option>{levels.map(l => <option key={l.name}>{l.name}</option>)}</select></label>
               <label>Institution type<select className="filter-input" value={extra.institutionType} onChange={e => updateFilter('institutionType',e.target.value)}><option value="">All types</option>{['Public','Private','Community'].map(t => <option key={t}>{t}</option>)}</select></label>

@@ -67,6 +67,18 @@ export class CollegesController {
     return this.collegesService.getMyCollege(user);
   }
 
+  @Post('me/restore-request')
+  @Roles(UserRole.COLLEGE)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Submit restore & administrator approval request for soft-deleted college' })
+  requestRestore(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body(new ZodValidationPipe(z.object({ reason: z.string().trim().max(1000).optional() })))
+    body: { reason?: string },
+  ) {
+    return this.collegesService.submitRestoreRequest(user, body?.reason);
+  }
+
   @Public()
   @Get('map')
   @ApiOperation({ summary: 'List geo-coded approved colleges for Interactive Map Explorer' })

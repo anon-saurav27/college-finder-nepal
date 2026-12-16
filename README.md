@@ -1,4 +1,4 @@
-# College Finder Nepal — EduPool
+# College Finder Nepal - eduPool
 
 A full-stack college and course discovery platform for Nepal built as a TypeScript monorepo (`pnpm` workspaces + Turborepo) sharing a **NestJS + Prisma + PostgreSQL 17** REST API across a **Next.js 15 (App Router + Tailwind CSS)** web application and an **Expo SDK 58 (React Native)** mobile application.
 

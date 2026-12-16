@@ -18,6 +18,7 @@ import {
 import { API_BASE_URL } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
 import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import { SoftDeletedInstitutionGate } from '@/components/SoftDeletedInstitutionGate';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
@@ -636,6 +637,8 @@ export default function UniversityDashboardPage() {
           onFeedback={setFeedback}
         />
       )}
+
+      <ChangePasswordCard token={token ?? undefined} />
 
       {/* Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">

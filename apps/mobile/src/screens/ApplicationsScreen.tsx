@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Button,
+  Linking,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -44,6 +45,7 @@ export function ApplicationsScreen({
   const [pages,setPages] = useState(1);
   const [apps, setApps] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const loadApps = async () => {
@@ -76,6 +78,19 @@ export function ApplicationsScreen({
       await loadApps();
     } catch (err: any) {
       setError(err?.message || 'Failed to withdraw.');
+    }
+  };
+
+  const handleDownloadReceipt = async (appId: string) => {
+    setError(null);
+    setDownloadingId(appId);
+    try {
+      const link = await client.createApplicationReceiptLink(appId);
+      await Linking.openURL(link.url);
+    } catch {
+      setError('Could not download the receipt PDF right now. Please try again.');
+    } finally {
+      setDownloadingId(null);
     }
   };
 
@@ -149,17 +164,29 @@ export function ApplicationsScreen({
               <Text style={styles.errorText}>Rejection remarks: {app.rejectionRemarks}</Text>
             )}
             {(app.statusHistory || []).map((h: {id:string;toStatus:string;createdAt:string}) =>
-              <Text key={h.id} style={styles.muted}>{h.createdAt.slice(0,10)} ? {h.toStatus.replace(/_/g,' ')}</Text>)}
+              <Text key={h.id} style={styles.muted}>{h.createdAt.slice(0,10)} • {h.toStatus.replace(/_/g,' ')}</Text>)}
             <View style={styles.cardActions}>
-              {offeringId && onOpenOffering && (
+              <View style={styles.leftActions}>
+                {offeringId && onOpenOffering && (
+                  <TouchableOpacity
+                    style={styles.openLink}
+                    onPress={() => onOpenOffering(offeringId)}
+                  >
+                    <Ionicons name="open-outline" size={14} color={MOBILE_THEME.colors.primary} />
+                    <Text style={styles.openLinkText}>View Course</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity
                   style={styles.openLink}
-                  onPress={() => onOpenOffering(offeringId)}
+                  disabled={downloadingId === app.id}
+                  onPress={() => void handleDownloadReceipt(app.id)}
                 >
-                  <Ionicons name="open-outline" size={14} color={MOBILE_THEME.colors.primary} />
-                  <Text style={styles.openLinkText}>View Course</Text>
+                  <Ionicons name="document-text-outline" size={14} color={MOBILE_THEME.colors.primary} />
+                  <Text style={styles.openLinkText}>
+                    {downloadingId === app.id ? 'Preparing...' : 'Receipt PDF'}
+                  </Text>
                 </TouchableOpacity>
-              )}
+              </View>
               {app.status !== 'WITHDRAWN' && (
                 <TouchableOpacity onPress={() => Alert.alert('Withdraw this application?', app.offering?.program?.name, [
                   {text:'Keep application',style:'cancel'},{text:'Withdraw',style:'destructive',onPress:() => void handleWithdraw(app.id)},
@@ -214,7 +241,8 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 15, fontWeight: '700', color: MOBILE_THEME.colors.text },
   statusBadge: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 3 },
   statusBadgeText: { fontSize: 10, fontWeight: '800' },
-  cardActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4 },
+  cardActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 4, gap: 8 },
+  leftActions: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' },
   openLink: { flexDirection: 'row', alignItems: 'center', gap: 4 },
   openLinkText: { fontSize: 12, fontWeight: '700', color: MOBILE_THEME.colors.primary },
   withdrawText: { fontSize: 12, fontWeight: '700', color: MOBILE_THEME.colors.danger },

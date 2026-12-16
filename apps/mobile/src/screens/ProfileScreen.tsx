@@ -12,25 +12,41 @@ import { Ionicons } from '@expo/vector-icons';
 import { UserRole } from '@collegenepal/shared';
 import { MobileApiClient } from '../services/mobile-client';
 import { MOBILE_THEME } from '../theme/theme';
+import {
+  formatAuthOrProfileError,
+  validateChangePasswordForm,
+  validateLoginForm,
+  validateRegisterForm,
+  validateStudentProfileForm,
+} from '../utils/application-validation';
 
 interface ProfileScreenProps {
   client: MobileApiClient;
   onSessionChanged: () => void;
   onOpenCollege?: (collegeIdOrSlug: string) => void;
+  onOpenPortal?: () => void;
 }
 
 const STREAMS = ['Science', 'Management', 'Humanities', 'Education', 'Diploma'] as const;
 type StreamOption = (typeof STREAMS)[number];
+type LoginRoleTab = 'user' | 'college' | 'university' | 'admin';
 
 export function ProfileScreen({
   client,
   onSessionChanged,
-  onOpenCollege,
+  onOpenPortal,
 }: ProfileScreenProps) {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [loginRole, setLoginRole] = useState<LoginRoleTab>('user');
+  const [regRole, setRegRole] = useState<UserRole.USER | UserRole.UNIVERSITY | UserRole.COLLEGE>(UserRole.USER);
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [uniName, setUniName] = useState('');
+  const [colName, setColName] = useState('');
+  const [affiliatedUniId, setAffiliatedUniId] = useState('');
+  const [uniQuery, setUniQuery] = useState('');
+  const [uniOptions, setUniOptions] = useState<{ id: string; name: string }[]>([]);
 
   const [msg, setMsg] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -39,14 +55,45 @@ export function ProfileScreen({
   const [profLoading, setProfLoading] = useState(false);
   const [profSaving, setProfSaving] = useState(false);
   const [profPhone, setProfPhone] = useState('');
+  const [profDob, setProfDob] = useState('');
+  const [profGender, setProfGender] = useState<'Male' | 'Female' | 'Other' | 'Prefer not to say'>('Prefer not to say');
   const [profAddress, setProfAddress] = useState('');
   const [profGpa, setProfGpa] = useState('');
   const [profStream, setProfStream] = useState<StreamOption>('Science');
   const [profSchool, setProfSchool] = useState('');
   const [profYear, setProfYear] = useState('');
 
+  // Change Password card state
+  const [pwOpen, setPwOpen] = useState(false);
+  const [curPw, setCurPw] = useState('');
+  const [newPw, setNewPw] = useState('');
+  const [confirmPw, setConfirmPw] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
+
   useEffect(() => {
-    if (!client.currentUser) {
+    if (authMode !== 'register' || regRole !== UserRole.COLLEGE) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      client
+        .getUniversities(1, 15, uniQuery)
+        .then((res) => {
+          if (!active) return;
+          const rows = Array.isArray(res?.data) ? res.data : [];
+          setUniOptions(rows);
+          if (rows.length > 0 && !affiliatedUniId) {
+            setAffiliatedUniId(rows[0].id);
+          }
+        })
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [client, authMode, regRole, uniQuery]);
+
+  useEffect(() => {
+    if (!client.currentUser || client.currentUser.role !== 'USER') {
       return;
     }
     let active = true;
@@ -58,6 +105,10 @@ export function ProfileScreen({
         if (!active) return;
         if (p) {
           setProfPhone(p.phone || '');
+          setProfDob(p.dateOfBirth ? String(p.dateOfBirth).slice(0, 10) : '');
+          if (p.gender === 'Male' || p.gender === 'Female' || p.gender === 'Other' || p.gender === 'Prefer not to say') {
+            setProfGender(p.gender);
+          }
           setProfAddress(p.address || '');
           setProfGpa(p.plusTwoGpa != null ? String(p.plusTwoGpa) : '');
           if (STREAMS.includes(p.plusTwoStream)) {
@@ -78,31 +129,57 @@ export function ProfileScreen({
   const handleLogin = async () => {
     setMsg(null);
     setErr(null);
+    const errMsg = validateLoginForm(email, password);
+    if (errMsg) {
+      setErr(errMsg);
+      return;
+    }
     try {
-      const res = await client.login('user', email.trim(), password);
-      setMsg(`Signed in as ${res.user?.fullName} (stored in SecureStore).`);
+      const res = await client.login(loginRole, email.trim(), password);
+      setMsg(`Signed in as ${res.user?.fullName} (${res.user?.role}).`);
       onSessionChanged();
     } catch (error: any) {
-      setErr(error?.message || 'Sign in failed.');
+      setErr(formatAuthOrProfileError(error, 'Sign in failed. Please check your email and password.'));
     }
   };
 
   const handleRegister = async () => {
     setMsg(null);
     setErr(null);
-    if (!fullName.trim()) {
-      setErr('Enter your full name to create an account.');
+    const errMsg = validateRegisterForm({
+      fullName,
+      email,
+      password,
+      role: regRole,
+      universityName: uniName,
+      collegeName: colName,
+      affiliatedUniversityId: affiliatedUniId,
+    });
+    if (errMsg) {
+      setErr(errMsg);
       return;
     }
     try {
-      const registration = await client.register({
+      const payload: any = {
         fullName: fullName.trim(),
         email: email.trim(),
         password,
-        role: UserRole.USER,
-      });
+        role: regRole,
+      };
+      if (regRole === UserRole.UNIVERSITY) payload.universityName = uniName.trim();
+      if (regRole === UserRole.COLLEGE) {
+        payload.collegeName = colName.trim();
+        payload.affiliatedUniversityId = affiliatedUniId;
+      }
+      const registration = await client.register(payload);
       try {
-        const loginRes = await client.login('user', email.trim(), password);
+        const targetRole: LoginRoleTab =
+          regRole === UserRole.UNIVERSITY
+            ? 'university'
+            : regRole === UserRole.COLLEGE
+              ? 'college'
+              : 'user';
+        const loginRes = await client.login(targetRole, email.trim(), password);
         setMsg(`Welcome ${loginRes.user?.fullName}! Account created and signed in.`);
         onSessionChanged();
       } catch {
@@ -110,28 +187,67 @@ export function ProfileScreen({
         setMsg(registration.message || 'Account created. Sign in with your email and password.');
       }
     } catch (error: any) {
-      setErr(error?.message || 'Account registration failed.');
+      setErr(formatAuthOrProfileError(error, 'Account creation failed. Please check your details.'));
     }
   };
 
   const handleSaveProfile = async () => {
     setMsg(null);
     setErr(null);
+    const errMsg = validateStudentProfileForm({
+      phone: profPhone,
+      dateOfBirth: profDob,
+      gpa: profGpa,
+      passingYear: profYear,
+    });
+    if (errMsg) {
+      setErr(errMsg);
+      return;
+    }
     setProfSaving(true);
     try {
       await client.updateStudentProfile({
         phone: profPhone.trim() || undefined,
+        dateOfBirth: profDob.trim() || undefined,
+        gender: profGender,
         address: profAddress.trim() || undefined,
         plusTwoGpa: profGpa.trim() ? Number(profGpa) : null,
         plusTwoStream: profStream,
         previousInstitution: profSchool.trim() || undefined,
         passingYear: profYear.trim() ? Number(profYear) : null,
       });
-      setMsg('Common Academic Profile saved! Future applications will auto-fill.');
+      setMsg('Common Academic Profile saved! Applications will auto-fill these details.');
     } catch (error: any) {
-      setErr(error?.message || 'Failed to save Common Academic Profile.');
+      setErr(formatAuthOrProfileError(error, 'Could not save your profile. Please check your details.'));
     } finally {
       setProfSaving(false);
+    }
+  };
+
+  const handleChangePassword = async () => {
+    setMsg(null);
+    setErr(null);
+    const errMsg = validateChangePasswordForm({
+      currentPassword: curPw,
+      newPassword: newPw,
+      confirmPassword: confirmPw,
+    });
+    if (errMsg) {
+      setErr(errMsg);
+      return;
+    }
+    setPwSaving(true);
+    try {
+      await client.changePassword(curPw, newPw);
+      setCurPw('');
+      setNewPw('');
+      setConfirmPw('');
+      setPwOpen(false);
+      setMsg('Password updated successfully.');
+    } catch (error: any) {
+      setErr(formatAuthOrProfileError(error, 'Could not update your password. Please try again.'));
+    } finally {
+      setPwSaving(false);
     }
   };
 
@@ -174,6 +290,35 @@ export function ProfileScreen({
             </TouchableOpacity>
           </View>
 
+          {client.currentUser.role !== 'USER' ? (
+            <View style={styles.card}>
+              <View style={styles.sectionHeader}>
+                <Ionicons name="briefcase-outline" size={18} color={MOBILE_THEME.colors.primary} />
+                <Text style={styles.title}>
+                  {client.currentUser.role === 'ADMIN'
+                    ? 'System Administrator Control Center'
+                    : client.currentUser.role === 'UNIVERSITY'
+                      ? 'University Registrar Portal'
+                      : 'College Administration Portal'}
+                </Text>
+              </View>
+              {client.currentUser.institutionDeleted ? (
+                <Text style={styles.errorText}>
+                  Your institution account is soft-deleted. Open the portal below to contact Admin and submit a restore request.
+                </Text>
+              ) : (
+                <Text style={styles.muted}>
+                  Manage records, review workflows, and export CSV, Excel (.xlsx), and PDF directly from your mobile portal.
+                </Text>
+              )}
+              {onOpenPortal && (
+                <TouchableOpacity style={styles.loginBtn} onPress={onOpenPortal}>
+                  <Ionicons name="open-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.btnText}>Open {client.currentUser.role} Portal</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : (
           <View style={styles.card}>
             <View style={styles.sectionHeader}>
               <Ionicons name="document-attach-outline" size={18} color={MOBILE_THEME.colors.primary} />
@@ -190,10 +335,32 @@ export function ProfileScreen({
                 <TextInput
                   value={profPhone}
                   onChangeText={setProfPhone}
+                  keyboardType="phone-pad"
                   placeholder="Phone (e.g. +977-9841234567)"
                   placeholderTextColor={MOBILE_THEME.colors.textMuted}
                   style={styles.input}
                 />
+                <TextInput
+                  value={profDob}
+                  onChangeText={setProfDob}
+                  placeholder="Date of Birth (YYYY-MM-DD)"
+                  placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                  style={styles.input}
+                />
+                <Text style={styles.fieldLabel}>Gender</Text>
+                <View style={styles.chipRow}>
+                  {(['Male', 'Female', 'Other', 'Prefer not to say'] as const).map((g) => (
+                    <TouchableOpacity
+                      key={g}
+                      style={[styles.chip, profGender === g && styles.chipActive]}
+                      onPress={() => setProfGender(g)}
+                    >
+                      <Text style={[styles.chipText, profGender === g && styles.chipTextActive]}>
+                        {g}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
                 <TextInput
                   value={profAddress}
                   onChangeText={setProfAddress}
@@ -253,6 +420,66 @@ export function ProfileScreen({
               </>
             )}
           </View>
+          )}
+
+          {/* Change Password Card (All Signed-In Roles) */}
+          <View style={styles.card}>
+            <TouchableOpacity
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}
+              onPress={() => setPwOpen((v) => !v)}
+            >
+              <View style={styles.sectionHeader}>
+                <Ionicons name="key-outline" size={18} color={MOBILE_THEME.colors.primary} />
+                <Text style={styles.title}>Change Password</Text>
+              </View>
+              <Ionicons
+                name={pwOpen ? 'chevron-up' : 'chevron-down'}
+                size={18}
+                color={MOBILE_THEME.colors.textMuted}
+              />
+            </TouchableOpacity>
+            {pwOpen && (
+              <>
+                <Text style={styles.muted}>
+                  Use at least 10 characters with uppercase, lowercase, number, and symbol.
+                </Text>
+                <TextInput
+                  value={curPw}
+                  onChangeText={setCurPw}
+                  secureTextEntry
+                  placeholder="Current Password"
+                  placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                  style={styles.input}
+                />
+                <TextInput
+                  value={newPw}
+                  onChangeText={setNewPw}
+                  secureTextEntry
+                  placeholder="New Password"
+                  placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                  style={styles.input}
+                />
+                <TextInput
+                  value={confirmPw}
+                  onChangeText={setConfirmPw}
+                  secureTextEntry
+                  placeholder="Confirm New Password"
+                  placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                  style={styles.input}
+                />
+                <TouchableOpacity
+                  style={styles.loginBtn}
+                  disabled={pwSaving}
+                  onPress={() => void handleChangePassword()}
+                >
+                  <Ionicons name="shield-checkmark-outline" size={15} color="#FFFFFF" />
+                  <Text style={styles.btnText}>
+                    {pwSaving ? 'Updating...' : 'Update Password'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </View>
         </>
       ) : (
         <View style={styles.card}>
@@ -277,21 +504,112 @@ export function ProfileScreen({
             </TouchableOpacity>
           </View>
 
-          {authMode === 'register' && (
-            <TextInput
-              value={fullName}
-              onChangeText={setFullName}
-              placeholder="Full Name"
-              placeholderTextColor={MOBILE_THEME.colors.textMuted}
-              style={styles.input}
-            />
+          {authMode === 'login' ? (
+            <>
+              <Text style={styles.fieldLabel}>Portal Role</Text>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    ['user', 'Student'],
+                    ['college', 'College'],
+                    ['university', 'University'],
+                    ['admin', 'Admin'],
+                  ] as const
+                ).map(([rk, rl]) => (
+                  <TouchableOpacity
+                    key={rk}
+                    style={[styles.chip, loginRole === rk && styles.chipActive]}
+                    onPress={() => setLoginRole(rk)}
+                  >
+                    <Text style={[styles.chipText, loginRole === rk && styles.chipTextActive]}>
+                      {rl}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </>
+          ) : (
+            <>
+              <Text style={styles.fieldLabel}>Account Type</Text>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    [UserRole.USER, 'Student'],
+                    [UserRole.UNIVERSITY, 'University'],
+                    [UserRole.COLLEGE, 'College'],
+                  ] as const
+                ).map(([rk, rl]) => (
+                  <TouchableOpacity
+                    key={rk}
+                    style={[styles.chip, regRole === rk && styles.chipActive]}
+                    onPress={() => setRegRole(rk)}
+                  >
+                    <Text style={[styles.chipText, regRole === rk && styles.chipTextActive]}>
+                      {rl}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <TextInput
+                value={fullName}
+                onChangeText={setFullName}
+                placeholder="Full Name"
+                placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                style={styles.input}
+              />
+              {regRole === UserRole.UNIVERSITY && (
+                <TextInput
+                  value={uniName}
+                  onChangeText={setUniName}
+                  placeholder="Official University Name"
+                  placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                  style={styles.input}
+                />
+              )}
+              {regRole === UserRole.COLLEGE && (
+                <>
+                  <TextInput
+                    value={colName}
+                    onChangeText={setColName}
+                    placeholder="Official College Name"
+                    placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                    style={styles.input}
+                  />
+                  <TextInput
+                    value={uniQuery}
+                    onChangeText={setUniQuery}
+                    placeholder="Search Affiliated University..."
+                    placeholderTextColor={MOBILE_THEME.colors.textMuted}
+                    style={styles.input}
+                  />
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                    {uniOptions.map((u) => (
+                      <TouchableOpacity
+                        key={u.id}
+                        style={[styles.chip, { marginRight: 6 }, affiliatedUniId === u.id && styles.chipActive]}
+                        onPress={() => setAffiliatedUniId(u.id)}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            affiliatedUniId === u.id && styles.chipTextActive,
+                          ]}
+                        >
+                          {u.name}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </ScrollView>
+                </>
+              )}
+            </>
           )}
           <TextInput
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
             keyboardType="email-address"
-            placeholder="Student Email"
+            placeholder="Email Address"
             placeholderTextColor={MOBILE_THEME.colors.textMuted}
             style={styles.input}
           />
@@ -303,7 +621,7 @@ export function ProfileScreen({
             placeholderTextColor={MOBILE_THEME.colors.textMuted}
             style={styles.input}
           />
-          {authMode === 'login' && <Text>Forgot your password? Contact the project administrator to reset it.</Text>}
+          {authMode === 'login' && <Text style={styles.muted}>Forgot your password? Contact the project administrator to reset it.</Text>}
           <TouchableOpacity
             style={styles.loginBtn}
             onPress={() => void (authMode === 'login' ? handleLogin() : handleRegister())}
@@ -314,7 +632,9 @@ export function ProfileScreen({
               color="#FFFFFF"
             />
             <Text style={styles.btnText}>
-              {authMode === 'login' ? 'Sign In' : 'Create Student Account'}
+              {authMode === 'login'
+                ? `Sign In as ${loginRole.toUpperCase()}`
+                : 'Create Account'}
             </Text>
           </TouchableOpacity>
         </View>

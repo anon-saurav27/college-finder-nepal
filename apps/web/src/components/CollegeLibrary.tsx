@@ -10,7 +10,7 @@ type College = { id: string; name: string; slug: string };
 type Activity = { collegeId: string; name: string; slug: string; saved: boolean; interested: boolean; lastViewedAt: string | null };
 type Change = { saved?: boolean; interested?: boolean; viewed?: true };
 type Library = {
-  selected: string[]; select: (slug: string) => void; rows: Activity[]; signedIn: boolean;
+  selected: string[]; select: (slug: string) => void; clearSelected: () => void; rows: Activity[]; signedIn: boolean;
   update: (college: College, change: Change) => Promise<void>; error: string;
 };
 const Context = createContext<Library | null>(null);
@@ -53,6 +53,11 @@ export function CollegeLibrary({ children }: { children: React.ReactNode }) {
     try { localStorage.setItem('edupool_compare', JSON.stringify(next)); } catch {}
     setError('');
   }
+  function clearSelected() {
+    setSelected([]);
+    try { localStorage.removeItem('edupool_compare'); } catch {}
+    setError('');
+  }
   async function update(college: College, change: Change) {
     if (!token) return;
     try {
@@ -68,7 +73,7 @@ export function CollegeLibrary({ children }: { children: React.ReactNode }) {
       setError('');
     } catch { if (token === auth.current) setError('Could not update your college list. Please try again.'); }
   }
-  return <Context.Provider value={{ selected, select, update, error, signedIn: !!token, rows: records.owner === token ? records.rows : [] }}>
+  return <Context.Provider value={{ selected, select, clearSelected, update, error, signedIn: !!token, rows: records.owner === token ? records.rows : [] }}>
     {children}
     {error && <div role="alert" className="fixed bottom-24 left-4 z-50 rounded-xl bg-slate-900 p-4 text-sm text-white shadow-xl">{error} <button onClick={() => setError('')} aria-label="Dismiss message">×</button></div>}
   </Context.Provider>;

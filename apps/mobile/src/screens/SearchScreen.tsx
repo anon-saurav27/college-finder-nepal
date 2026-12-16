@@ -1,5 +1,5 @@
 import { CompareChoice } from './CollegeDiscovery';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -12,7 +12,11 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { StructureType } from '@collegenepal/shared';
+import {
+  NEPAL_PROVINCE_DISTRICTS,
+  StructureType,
+  getDistrictsForProvince,
+} from '@collegenepal/shared';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { MobileApiClient } from '../services/mobile-client';
@@ -21,6 +25,7 @@ import { MOBILE_THEME, formatFee } from '../theme/theme';
 interface SearchScreenProps {
   client: MobileApiClient;
   initialQuery?: string;
+  initialMode?: SearchEntityMode;
   filterSheetOpen: boolean;
   onCloseFilterSheet: () => void;
   onOpenOffering: (offeringId: string) => void;
@@ -28,6 +33,8 @@ interface SearchScreenProps {
   onOpenUniversity?: (universityIdOrSlug: string) => void;
   savedIds: string[];
   onToggleFavorite: (id: string) => void;
+  compareIds?: string[];
+  onToggleCompare?: (id: string) => void;
 }
 
 type SearchEntityMode = 'courses' | 'colleges' | 'universities';
@@ -38,6 +45,7 @@ const DEFAULT_BANNER =
 export function SearchScreen({
   client,
   initialQuery,
+  initialMode,
   filterSheetOpen,
   onCloseFilterSheet,
   onOpenOffering,
@@ -45,9 +53,11 @@ export function SearchScreen({
   onOpenUniversity,
   savedIds,
   onToggleFavorite,
+  compareIds = [],
+  onToggleCompare,
 }: SearchScreenProps) {
   const insets = useSafeAreaInsets();
-  const [searchMode, setSearchMode] = useState<SearchEntityMode>('courses');
+  const [searchMode, setSearchMode] = useState<SearchEntityMode>(initialMode || 'courses');
   const [q, setQ] = useState(initialQuery || '');
   const [level, setLevel] = useState('');
   const [structureType, setStructureType] = useState<StructureType | ''>('');
@@ -55,33 +65,46 @@ export function SearchScreen({
   const [scholarshipOnly, setScholarshipOnly] = useState(false);
   const [maxFee, setMaxFee] = useState('');
   const [accreditation, setAccreditation] = useState('');
-  const [province,setProvince] = useState('');
-  const [district,setDistrict] = useState('');
-  const [city,setCity] = useState('');
-  const [universityId,setUniversityId] = useState('');
-  const [universityQuery,setUniversityQuery] = useState('');
-  const [universities,setUniversities] = useState<{id:string;name:string}[]>([]);
-  const [locations,setLocations] = useState<Awaited<ReturnType<MobileApiClient['getCollegeLocations']>>>([]);
-  const [minFee,setMinFee] = useState('');
-  const [filterError,setFilterError] = useState('');
+  const [provinceName, setProvinceName] = useState('');
+  const [districtName, setDistrictName] = useState('');
+  const [districtSearch, setDistrictSearch] = useState('');
+  const [sortOption, setSortOption] = useState<'relevance' | 'feeAsc' | 'feeDesc' | 'name'>('relevance');
+  const [universityId, setUniversityId] = useState('');
+  const [universityQuery, setUniversityQuery] = useState('');
+  const [universities, setUniversities] = useState<{ id: string; name: string }[]>([]);
+  const [minFee, setMinFee] = useState('');
+  const [filterError, setFilterError] = useState('');
+
   useEffect(() => {
-    if (!filterSheetOpen || searchMode !== 'colleges') return;
+    if (!filterSheetOpen || searchMode === 'universities') return;
     let active = true;
     const timer = setTimeout(() => {
-      client.getUniversities(1,10,universityQuery).then(data => {if(active) setUniversities(data.data);})
-        .catch(() => {if(active) setFilterError('University choices could not be loaded.');});
-    },200);
-    return () => {active=false;clearTimeout(timer);};
-  },[client,filterSheetOpen,searchMode,universityQuery]);
-  useEffect(() => {
-    if (!filterSheetOpen || searchMode !== 'colleges') return;
-    let active=true; setFilterError('');
-    client.getCollegeLocations().then(data => {if(active) setLocations(data);})
-      .catch(() => {if(active) setFilterError('Location choices could not be loaded.');});
-    return () => {active=false;};
-  },[client,filterSheetOpen,searchMode]);
-  const districts = locations.find(p => p.id === province)?.districts || [];
-  const cities = districts.find(d => d.id === district)?.cities || [];
+      client
+        .getUniversities(1, 12, universityQuery)
+        .then((data) => {
+          if (active) setUniversities(data.data || []);
+        })
+        .catch(() => {
+          if (active) setFilterError('University choices could not be loaded.');
+        });
+    }, 200);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [client, filterSheetOpen, searchMode, universityQuery]);
+
+  const provinceNames = useMemo(() => Object.keys(NEPAL_PROVINCE_DISTRICTS), []);
+  const availableDistricts = useMemo(() => {
+    const base = getDistrictsForProvince(provinceName || undefined);
+    const needle = districtSearch.trim().toLowerCase();
+    if (!needle) return base;
+    return base.filter(
+      (d) =>
+        d.district.toLowerCase().includes(needle) ||
+        d.province.toLowerCase().includes(needle),
+    );
+  }, [provinceName, districtSearch]);
 
   const [course,setCourse] = useState('');
   const [ownership,setOwnership] = useState<'Public'|'Private'|'Community'|undefined>();
@@ -111,23 +134,44 @@ export function SearchScreen({
     const activeMode = overrideMode || searchMode;
     const activeMaxFee = overrideMaxFee !== undefined ? overrideMaxFee : maxFee;
     try {
+      const sortBy =
+        sortOption === 'feeAsc' || sortOption === 'feeDesc'
+          ? 'fee'
+          : sortOption === 'name'
+            ? 'name'
+            : undefined;
+      const sortOrder = sortOption === 'feeDesc' ? 'desc' : 'asc';
       const res =
         activeMode === 'colleges'
           ? await client.getColleges(targetPage, 10, activeQ.trim() || undefined, {
-              cityId:city || undefined, districtId:district || undefined, provinceId:province || undefined, universityId:universityId || undefined, minFee:minFee ? Number(minFee) : undefined, course:course || undefined, institutionType:ownership,
-              level:level || undefined, maxBudget:activeMaxFee ? Number(activeMaxFee) : undefined, accreditation:accreditation || undefined,
-              hostelAvailable:hostelOnly || undefined,scholarshipAvailable:scholarshipOnly || undefined,
+              province: provinceName || undefined,
+              district: districtName || undefined,
+              universityId: universityId || undefined,
+              minFee: minFee ? Number(minFee) : undefined,
+              course: course || undefined,
+              institutionType: ownership,
+              level: level || undefined,
+              maxBudget: activeMaxFee ? Number(activeMaxFee) : undefined,
+              accreditation: accreditation || undefined,
+              hostelAvailable: hostelOnly || undefined,
+              scholarshipAvailable: scholarshipOnly || undefined,
+              ...(sortBy ? { sortBy, sortOrder } : {}),
             })
           : activeMode === 'universities'
             ? await client.getUniversities(targetPage, 10, activeQ.trim() || undefined)
             : await client.searchOfferings({
                 q: activeQ.trim() || undefined,
                 level: level || undefined,
+                universityId: universityId || undefined,
+                province: provinceName || undefined,
+                district: districtName || undefined,
                 structureType: structureType || undefined,
                 hostelAvailable: hostelOnly ? true : undefined,
                 scholarshipAvailable: scholarshipOnly ? true : undefined,
+                minFee: minFee ? Number(minFee) : undefined,
                 maxFee: activeMaxFee ? Number(activeMaxFee) : undefined,
                 accreditation: accreditation || undefined,
+                ...(sortBy ? { sortBy, sortOrder } : {}),
                 page: targetPage,
                 limit: 6,
               });
@@ -142,11 +186,19 @@ export function SearchScreen({
   };
 
   useEffect(() => {
+    if (initialMode && initialMode !== searchMode) {
+      setResults([]);
+      setPage(1);
+      setSearchMode(initialMode);
+    }
+  }, [initialMode]);
+
+  useEffect(() => {
     if (initialQuery !== undefined) {
       setQ(initialQuery);
-      setSearchMode('courses');
+      setSearchMode(initialMode || 'courses');
       setPage(1);
-      void runSearch(1, initialQuery, 'courses');
+      void runSearch(1, initialQuery, initialMode || 'courses');
     }
   }, [initialQuery]);
 
@@ -345,8 +397,8 @@ export function SearchScreen({
                   <Text style={styles.cardTitle}>{item.program?.name}</Text>
                   <Text style={styles.cardMeta}>
                     {item.college?.name} • {item.university?.name}
-                    {item.college?.address || item.college?.cityName
-                      ? ` • ${item.college?.address || item.college?.cityName}`
+                    {item.college?.districtName || item.college?.cityName || item.college?.address
+                      ? ` • ${item.college?.districtName || item.college?.cityName || item.college?.address}`
                       : ''}
                   </Text>
                   <Text style={styles.feeText}>
@@ -359,6 +411,19 @@ export function SearchScreen({
                     >
                       <Text style={styles.primaryBtnText}>Syllabus &amp; Apply</Text>
                     </TouchableOpacity>
+                    {onToggleCompare && (
+                      <TouchableOpacity
+                        style={[
+                          styles.saveBtn,
+                          compareIds.includes(item.id) && styles.saveBtnActive,
+                        ]}
+                        onPress={() => onToggleCompare(item.id)}
+                      >
+                        <Text style={styles.saveBtnText}>
+                          {compareIds.includes(item.id) ? 'Comparing ✓' : 'Compare'}
+                        </Text>
+                      </TouchableOpacity>
+                    )}
                     <TouchableOpacity
                       style={[styles.saveBtn, isSaved && styles.saveBtnActive]}
                       onPress={() => onToggleFavorite(item.id)}
@@ -462,20 +527,123 @@ export function SearchScreen({
             >
               <View style={styles.modalHeader}>
                 <Text style={styles.modalTitle}>{searchMode === 'colleges' ? 'Filter colleges' : searchMode === 'universities' ? 'University search' : 'Filter courses'}</Text>
-                <TouchableOpacity onPress={onCloseFilterSheet}>
-                  <Text style={styles.closeText}>Close</Text>
-                </TouchableOpacity>
+                <View style={{ flexDirection: 'row', gap: 14 }}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setLevel('');
+                      setStructureType('');
+                      setHostelOnly(false);
+                      setScholarshipOnly(false);
+                      setMaxFee('');
+                      setMinFee('');
+                      setAccreditation('');
+                      setProvinceName('');
+                      setDistrictName('');
+                      setDistrictSearch('');
+                      setUniversityId('');
+                      setUniversityQuery('');
+                      setCourse('');
+                      setOwnership(undefined);
+                      setSortOption('relevance');
+                    }}
+                  >
+                    <Text style={styles.closeText}>Reset All</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity onPress={onCloseFilterSheet}>
+                    <Text style={styles.closeText}>Close</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
 
               {searchMode === 'universities' ? <TextInput style={styles.modalInput} placeholder="University name" value={q} onChangeText={setQ} /> : <>
+              {filterError ? <Text style={styles.errorText}>{filterError}</Text> : null}
+
+              <Text style={styles.fieldLabel}>Sort By</Text>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    ['relevance', 'Relevance'],
+                    ['feeAsc', 'Fee: Low -> High'],
+                    ['feeDesc', 'Fee: High -> Low'],
+                    ['name', 'Name A-Z'],
+                  ] as const
+                ).map(([opt, label]) => (
+                  <TouchableOpacity
+                    key={opt}
+                    onPress={() => setSortOption(opt)}
+                    style={[styles.chip, sortOption === opt && styles.chipActive]}
+                  >
+                    <Text style={[styles.chipText, sortOption === opt && styles.chipTextActive]}>
+                      {label}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
+              <FilterChoices
+                label="Province"
+                items={provinceNames.map((name) => ({ id: name, name: name.replace(' Province', '') }))}
+                selected={provinceName}
+                onSelect={(val) => {
+                  setProvinceName(val);
+                  if (val && districtName) {
+                    const validInProv = getDistrictsForProvince(val).some(
+                      (d) => d.district.toLowerCase() === districtName.toLowerCase(),
+                    );
+                    if (!validInProv) setDistrictName('');
+                  }
+                }}
+              />
+
+              <Text style={styles.fieldLabel}>
+                District ({provinceName ? provinceName.replace(' Province', '') : 'All 77 Districts'})
+              </Text>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Search district..."
+                value={districtSearch}
+                onChangeText={setDistrictSearch}
+              />
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+                <TouchableOpacity
+                  onPress={() => setDistrictName('')}
+                  style={[styles.chip, { marginRight: 6 }, !districtName && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, !districtName && styles.chipTextActive]}>
+                    All Districts
+                  </Text>
+                </TouchableOpacity>
+                {availableDistricts.slice(0, 35).map((d) => (
+                  <TouchableOpacity
+                    key={d.district}
+                    onPress={() => setDistrictName(d.district)}
+                    style={[
+                      styles.chip,
+                      { marginRight: 6 },
+                      districtName === d.district && styles.chipActive,
+                    ]}
+                  >
+                    <Text style={[styles.chipText, districtName === d.district && styles.chipTextActive]}>
+                      {d.district}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Filter by university..."
+                value={universityQuery}
+                onChangeText={setUniversityQuery}
+              />
+              <FilterChoices
+                label="University Affiliation"
+                items={universities}
+                selected={universityId}
+                onSelect={setUniversityId}
+              />
+
               {searchMode === 'colleges' && <View style={{gap:8}}>
-                {filterError && <Text>{filterError}</Text>}
-                <TextInput style={styles.modalInput} placeholder="Find a university" value={universityQuery} onChangeText={setUniversityQuery} />
-                <FilterChoices label="University affiliation" items={universities} selected={universityId} onSelect={setUniversityId} />
-                <FilterChoices label="Province" items={locations} selected={province} onSelect={id => {setProvince(id);setDistrict('');setCity('');}} />
-                {!!province && <FilterChoices label="District" items={districts} selected={district} onSelect={id => {setDistrict(id);setCity('');}} />}
-                {!!district && <FilterChoices label="City" items={cities} selected={city} onSelect={setCity} />}
-                <TextInput style={styles.modalInput} placeholder="Minimum verified fee (NPR)" keyboardType="numeric" value={minFee} onChangeText={setMinFee} />
                 <TextInput style={styles.modalInput} placeholder="Course or program" value={course} onChangeText={setCourse} />
                 <Text style={styles.fieldLabel}>Institution type</Text><View style={styles.chipRow}>
                   {([undefined,'Public','Private','Community'] as const).map(type =>

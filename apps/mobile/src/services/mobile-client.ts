@@ -21,8 +21,44 @@ export interface CollegeActivity {
   collegeId: string; slug: string; name: string; saved: boolean; interested: boolean; lastViewedAt: string | null;
 }
 export interface ComparedCollege {
-  id: string; name: string; slug: string; location?: string; university?: string; institutionType?: string;
-  facilities: string[]; offerings: { name: string; duration: number; admission?: string; fee: number | null; source: string | null; scholarships: string[] }[];
+  id: string;
+  name: string;
+  slug: string;
+  location?: string;
+  districtName?: string;
+  provinceName?: string;
+  university?: string;
+  institutionType?: string;
+  establishedYear?: number | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  website?: string | null;
+  accreditations?: string[];
+  facilities: string[];
+  hostel?: {
+    isAvailable: boolean;
+    boysAvailable?: boolean;
+    girlsAvailable?: boolean;
+    monthlyFee?: number | null;
+    capacity?: number | null;
+  } | null;
+  offeringCount?: number;
+  totalSeats?: number;
+  minEstimatedFee?: number | null;
+  maxEstimatedFee?: number | null;
+  maxScholarshipPct?: number;
+  reviewCount?: number;
+  ratingAverage?: number;
+  offerings: {
+    name: string;
+    duration: number;
+    admission?: string;
+    fee: number | null;
+    estimatedFee?: number | null;
+    seats?: number;
+    source: string | null;
+    scholarships: string[];
+  }[];
 }
 export interface Scholarship {
   id: string; title: string; criteria: string; benefit: number; college: string; program: string; offeringId: string; deadline: string | null;
@@ -127,13 +163,23 @@ export class OfflineViewCache {
  */
 export function validateDeepLink(url: string): {
   valid: boolean;
-  screen?: 'OfferingDetail' | 'CollegeDetail' | 'UniversityDetail' | 'Search';
+  screen?:
+    | 'OfferingDetail'
+    | 'CollegeDetail'
+    | 'UniversityDetail'
+    | 'Search'
+    | 'Map'
+    | 'Scholarships'
+    | 'Exams'
+    | 'Compare'
+    | 'CompareColleges';
   paramId?: string;
 } {
   if (!url || typeof url !== 'string') return { valid: false };
-  const match = /^collegenepal:\/\/(offerings|colleges|universities|search)(?:\/([a-zA-Z0-9-]+))?$/.exec(
-    url.trim(),
-  );
+  const match =
+    /^collegenepal:\/\/(offerings|colleges|universities|search|map|scholarships|exams|compare)(?:\/([a-zA-Z0-9_-]+))?$/.exec(
+      url.trim(),
+    );
   if (!match) return { valid: false };
 
   const [, route, paramId] = match;
@@ -148,6 +194,21 @@ export function validateDeepLink(url: string): {
   }
   if (route === 'search') {
     return { valid: true, screen: 'Search' };
+  }
+  if (route === 'map') {
+    return { valid: true, screen: 'Map' };
+  }
+  if (route === 'scholarships') {
+    return { valid: true, screen: 'Scholarships' };
+  }
+  if (route === 'exams') {
+    return { valid: true, screen: 'Exams' };
+  }
+  if (route === 'compare') {
+    if (paramId === 'colleges') {
+      return { valid: true, screen: 'CompareColleges' };
+    }
+    return { valid: true, screen: 'Compare' };
   }
   return { valid: false };
 }
@@ -167,6 +228,10 @@ export class MobileApiClient {
     this.apiUrl = apiUrl.replace(/\/+$/, '');
     this.secureStore = secureStore;
     this.offlineCache = offlineCache;
+  }
+
+  getApiUrl(): string {
+    return this.apiUrl;
   }
 
   async saveTokens(accessToken: string, refreshToken: string): Promise<void> {
@@ -495,6 +560,38 @@ export class MobileApiClient {
     return `${this.apiUrl}/hub/pdf/offering/${encodeURIComponent(offeringId)}`;
   }
 
+  getCollegePdfUrl(idOrSlug: string): string {
+    return `${this.apiUrl}/hub/pdf/college/${encodeURIComponent(idOrSlug)}`;
+  }
+
+  async createApplicationReceiptLink(applicationId: string): Promise<{
+    token: string;
+    downloadPath: string;
+    url: string;
+    filename: string;
+    expiresInSeconds: number;
+  }> {
+    const res = await this.requestJson<{
+      token: string;
+      downloadPath: string;
+      filename: string;
+      expiresInSeconds: number;
+    }>(`/hub/pdf/application/${encodeURIComponent(applicationId)}/link`, {
+      method: 'POST',
+    });
+    return {
+      ...res,
+      url: `${this.apiUrl}${res.downloadPath}`,
+    };
+  }
+
+  async changePassword(currentPassword: string, newPassword: string) {
+    return this.requestJson<{ message?: string }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    });
+  }
+
   async getCollegeReviews(collegeId: string) {
     return this.requestJson(`/community/colleges/${encodeURIComponent(collegeId)}/reviews`);
   }
@@ -533,5 +630,323 @@ export class MobileApiClient {
 
   async getMyInquiries() {
     return this.requestJson('/community/inquiries/me');
+  }
+
+  // --- Campus Map, Estimator & Catalog Programs ---
+  async getMapColleges(
+    params: {
+      q?: string;
+      province?: string;
+      accreditation?: string;
+      hostelAvailable?: boolean;
+    } = {},
+  ) {
+    const qs = new URLSearchParams();
+    if (params.q?.trim()) qs.set('q', params.q.trim());
+    if (params.province?.trim()) qs.set('province', params.province.trim());
+    if (params.accreditation?.trim()) qs.set('accreditation', params.accreditation.trim());
+    if (params.hostelAvailable) qs.set('hostelAvailable', 'true');
+    const query = qs.toString();
+    return this.requestJson(`/colleges/map${query ? `?${query}` : ''}`);
+  }
+
+  async estimateOfferingFees(
+    offeringId: string,
+    params: {
+      gpa: number;
+      entranceTier: 'top10' | 'top25' | 'pass';
+      needQuota: boolean;
+      includeHostel: boolean;
+    },
+  ) {
+    const qs = new URLSearchParams({
+      gpa: String(params.gpa),
+      entranceTier: params.entranceTier,
+      needQuota: String(params.needQuota),
+      includeHostel: String(params.includeHostel),
+    });
+    return this.requestJson(
+      `/colleges/offerings/${encodeURIComponent(offeringId)}/estimate?${qs.toString()}`,
+    );
+  }
+
+  async getProgramLevels() {
+    return this.requestJson<{ id: string; name: string; rankOrder: number }[]>('/programs/levels');
+  }
+
+  async getProgramDetail(idOrSlug: string) {
+    return this.requestJson(`/programs/${encodeURIComponent(idOrSlug)}`);
+  }
+
+  // --- University Portal ---
+  async getMyUniversity() {
+    return this.requestJson('/universities/me/profile');
+  }
+
+  async requestUniversityRestore(reason?: string) {
+    return this.requestJson('/universities/me/restore-request', {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason?.trim() || undefined }),
+    });
+  }
+
+  async updateUniversityProfile(id: string, payload: Record<string, any>) {
+    return this.requestJson(`/universities/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getUniversityAffiliatedColleges(id: string, page = 1, limit = 15, q?: string) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (q?.trim()) qs.set('q', q.trim());
+    return this.requestJson(`/universities/${encodeURIComponent(id)}/colleges?${qs.toString()}`);
+  }
+
+  async updateCollegeAffiliation(
+    universityId: string,
+    collegeId: string,
+    affiliationStatus: 'APPROVED' | 'REJECTED' | 'PENDING',
+  ) {
+    return this.requestJson(
+      `/universities/${encodeURIComponent(universityId)}/colleges/${encodeURIComponent(collegeId)}/affiliation`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ affiliationStatus }),
+      },
+    );
+  }
+
+  async createProgram(payload: Record<string, any>) {
+    return this.requestJson('/programs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteProgram(programId: string) {
+    return this.requestJson(`/programs/${encodeURIComponent(programId)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async addProgramTerm(
+    programId: string,
+    payload: { type: 'YEAR' | 'SEMESTER'; termNumber: number; title?: string },
+  ) {
+    return this.requestJson(`/programs/${encodeURIComponent(programId)}/terms`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async addTermSubject(
+    termId: string,
+    payload: { code: string; name: string; creditHours: number; isElective?: boolean },
+  ) {
+    return this.requestJson(`/programs/terms/${encodeURIComponent(termId)}/subjects`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  // --- College Portal ---
+  async getMyCollege() {
+    return this.requestJson('/colleges/me/profile');
+  }
+
+  async requestCollegeRestore(reason?: string) {
+    return this.requestJson('/colleges/me/restore-request', {
+      method: 'POST',
+      body: JSON.stringify({ reason: reason?.trim() || undefined }),
+    });
+  }
+
+  async updateCollegeProfile(id: string, payload: Record<string, any>) {
+    return this.requestJson(`/colleges/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async getCollegeEligiblePrograms(collegeId: string) {
+    return this.requestJson(`/colleges/${encodeURIComponent(collegeId)}/eligible-programs`);
+  }
+
+  async createCollegeOffering(collegeId: string, payload: Record<string, any>) {
+    return this.requestJson(`/colleges/${encodeURIComponent(collegeId)}/programs`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async updateCollegeOffering(
+    collegeId: string,
+    collegeProgramId: string,
+    payload: Record<string, any>,
+  ) {
+    return this.requestJson(
+      `/colleges/${encodeURIComponent(collegeId)}/programs/${encodeURIComponent(collegeProgramId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+    );
+  }
+
+  async getCollegeApplications(collegeId: string, page = 1, limit = 20, status?: string) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (status && status !== 'ALL') qs.set('status', status);
+    return this.requestJson(`/applications/college/${encodeURIComponent(collegeId)}?${qs.toString()}`);
+  }
+
+  async updateApplicationStatus(
+    applicationId: string,
+    payload: {
+      status: string;
+      collegeInternalNotes?: string;
+      rejectionRemarks?: string;
+      award?: { scholarshipPct: number; feeWaiver: number };
+    },
+  ) {
+    return this.requestJson(`/applications/${encodeURIComponent(applicationId)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async answerCollegeQuestion(questionId: string, answer: string) {
+    return this.requestJson(`/community/questions/${encodeURIComponent(questionId)}/answer`, {
+      method: 'PATCH',
+      body: JSON.stringify({ answer }),
+    });
+  }
+
+  // --- Admin Portal ---
+  async getAdminStats() {
+    return this.requestJson('/admin/stats');
+  }
+
+  async getAdminRestoreRequests() {
+    return this.requestJson('/admin/restore-requests');
+  }
+
+  async getAdminUsers(
+    page = 1,
+    limit = 15,
+    q?: string,
+    role?: string,
+    status?: string,
+  ) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (q?.trim()) qs.set('q', q.trim());
+    if (role && role !== 'ALL') qs.set('role', role);
+    if (status && status !== 'ALL') qs.set('status', status);
+    return this.requestJson(`/admin/users?${qs.toString()}`);
+  }
+
+  async updateAdminUserStatus(id: string, status: 'ACTIVE' | 'SUSPENDED') {
+    return this.requestJson(`/admin/users/${encodeURIComponent(id)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+  }
+
+  async getAdminUniversities(
+    page = 1,
+    limit = 15,
+    q?: string,
+    approvalStatus?: string,
+    includeDeleted = false,
+  ) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (q?.trim()) qs.set('q', q.trim());
+    if (approvalStatus && approvalStatus !== 'ALL') qs.set('approvalStatus', approvalStatus);
+    if (includeDeleted) qs.set('includeDeleted', 'true');
+    return this.requestJson(`/admin/universities?${qs.toString()}`);
+  }
+
+  async updateUniversityApproval(id: string, approvalStatus: 'APPROVED' | 'REJECTED') {
+    return this.requestJson(`/admin/universities/${encodeURIComponent(id)}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approvalStatus }),
+    });
+  }
+
+  async softDeleteUniversity(id: string) {
+    return this.requestJson(`/admin/universities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async restoreUniversity(id: string) {
+    return this.requestJson(`/admin/universities/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+    });
+  }
+
+  async getAdminColleges(
+    page = 1,
+    limit = 15,
+    q?: string,
+    approvalStatus?: string,
+    includeDeleted = false,
+  ) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (q?.trim()) qs.set('q', q.trim());
+    if (approvalStatus && approvalStatus !== 'ALL') qs.set('approvalStatus', approvalStatus);
+    if (includeDeleted) qs.set('includeDeleted', 'true');
+    return this.requestJson(`/admin/colleges?${qs.toString()}`);
+  }
+
+  async updateCollegeApproval(id: string, approvalStatus: 'APPROVED' | 'REJECTED') {
+    return this.requestJson(`/admin/colleges/${encodeURIComponent(id)}/approval`, {
+      method: 'PATCH',
+      body: JSON.stringify({ approvalStatus }),
+    });
+  }
+
+  async softDeleteCollege(id: string) {
+    return this.requestJson(`/admin/colleges/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async restoreCollege(id: string) {
+    return this.requestJson(`/admin/colleges/${encodeURIComponent(id)}/restore`, {
+      method: 'POST',
+    });
+  }
+
+  async getAdminAuditLogs(page = 1, limit = 20, q?: string) {
+    const qs = new URLSearchParams({ page: String(page), limit: String(limit) });
+    if (q?.trim()) qs.set('q', q.trim());
+    return this.requestJson(`/admin/audit-logs?${qs.toString()}`);
+  }
+
+  async reloadFromDatabase() {
+    return this.requestJson('/admin/reload-db', { method: 'POST' });
+  }
+
+  // --- Mobile Data Exports (Signed Download Links) ---
+  async createExportDownloadLink(
+    dataset: 'courses' | 'offerings' | 'colleges' | 'universities' | 'applications' | 'users' | 'all',
+    format: 'csv' | 'xlsx' | 'pdf',
+    includeDeleted = false,
+  ): Promise<{ url: string; filename: string; expiresInSeconds: number }> {
+    const res = await this.requestJson<{
+      token: string;
+      downloadPath: string;
+      filename: string;
+      expiresInSeconds: number;
+    }>('/exports/link', {
+      method: 'POST',
+      body: JSON.stringify({ dataset, format, includeDeleted }),
+    });
+    return {
+      url: `${this.apiUrl}${res.downloadPath}`,
+      filename: res.filename,
+      expiresInSeconds: res.expiresInSeconds,
+    };
   }
 }

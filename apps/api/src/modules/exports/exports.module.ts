@@ -1,19 +1,23 @@
 import {
   BadRequestException,
+  Body,
   Controller,
   ForbiddenException,
   Get,
   Injectable,
   Module,
   Param,
+  Post,
   Query,
   Res,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
+import { createHmac, timingSafeEqual } from 'crypto';
 import type { Response } from 'express';
 import * as XLSX from 'xlsx';
 import { UserRole } from '@collegenepal/shared';
-import { AuthenticatedUser, CurrentUser, Roles } from '../../common/decorators';
+import { AuthenticatedUser, CurrentUser, Public, Roles } from '../../common/decorators';
 import { buildTablePdfBuffer, PdfTableSection } from '../../common/pdf-generator.util';
 import { CollegeRecord, PrismaService, UniversityRecord } from '../../prisma/prisma.service';
 
@@ -719,6 +723,90 @@ export class ExportsService {
       tables: pdfSections,
     });
   }
+
+  private getSigningSecret(): string {
+    return process.env.SIGNED_URL_SECRET || 'cn_dev_signed_url_secret_32_bytes_min';
+  }
+
+  private signPayload(encodedPayload: string): string {
+    return createHmac('sha256', this.getSigningSecret())
+      .update(encodedPayload)
+      .digest('base64url');
+  }
+
+  createSignedDownloadToken(
+    actor: AuthenticatedUser,
+    rawDataset: string,
+    rawFormat?: string,
+    rawIncludeDeleted?: string,
+  ): { token: string; downloadPath: string; filename: string; expiresInSeconds: number } {
+    const { filename } = this.exportDataset(actor, rawDataset, rawFormat, rawIncludeDeleted);
+    const expiresInSeconds = 120;
+    const payload = {
+      sub: actor.sub,
+      email: actor.email,
+      role: actor.role,
+      universityId: actor.universityId ?? null,
+      collegeId: actor.collegeId ?? null,
+      dataset: rawDataset,
+      format: rawFormat || 'csv',
+      includeDeleted: rawIncludeDeleted || 'false',
+      exp: Date.now() + expiresInSeconds * 1000,
+    };
+    const encoded = Buffer.from(JSON.stringify(payload), 'utf-8').toString('base64url');
+    const sig = this.signPayload(encoded);
+    const token = `${encoded}.${sig}`;
+    return {
+      token,
+      downloadPath: `/exports/download/${token}`,
+      filename,
+      expiresInSeconds,
+    };
+  }
+
+  exportFromSignedToken(token: string) {
+    const clean = String(token || '').trim();
+    const parts = clean.split('.');
+    if (parts.length !== 2 || !parts[0] || !parts[1]) {
+      throw new UnauthorizedException('Invalid or expired export download link.');
+    }
+    const [encoded, providedSig] = parts;
+    const expectedSig = this.signPayload(encoded);
+    const providedBuf = Buffer.from(providedSig, 'utf-8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf-8');
+    if (
+      providedBuf.length !== expectedBuf.length ||
+      !timingSafeEqual(providedBuf, expectedBuf)
+    ) {
+      throw new UnauthorizedException('Invalid or expired export download link.');
+    }
+
+    let parsed: any;
+    try {
+      parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8'));
+    } catch {
+      throw new UnauthorizedException('Invalid or expired export download link.');
+    }
+
+    if (!parsed || typeof parsed.exp !== 'number' || Date.now() > parsed.exp) {
+      throw new UnauthorizedException('Export download link has expired. Generate a new link.');
+    }
+
+    const reconstructedActor: AuthenticatedUser = {
+      sub: String(parsed.sub || ''),
+      email: String(parsed.email || ''),
+      role: parsed.role as UserRole,
+      universityId: parsed.universityId ?? null,
+      collegeId: parsed.collegeId ?? null,
+    };
+
+    return this.exportDataset(
+      reconstructedActor,
+      String(parsed.dataset || ''),
+      parsed.format ? String(parsed.format) : 'csv',
+      parsed.includeDeleted ? String(parsed.includeDeleted) : 'false',
+    );
+  }
 }
 
 @ApiTags('Exports')
@@ -726,6 +814,34 @@ export class ExportsService {
 @ApiBearerAuth()
 export class ExportsController {
   constructor(private readonly exportsService: ExportsService) {}
+
+  @Post('link')
+  @Roles(UserRole.ADMIN, UserRole.UNIVERSITY, UserRole.COLLEGE)
+  @ApiOperation({
+    summary: 'Create a short-lived signed export download link for mobile browsers',
+  })
+  createDownloadLink(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() body: { dataset?: string; format?: string; includeDeleted?: boolean },
+  ) {
+    return this.exportsService.createSignedDownloadToken(
+      actor,
+      String(body?.dataset || ''),
+      body?.format,
+      body?.includeDeleted ? 'true' : 'false',
+    );
+  }
+
+  @Public()
+  @Get('download/:token')
+  @ApiOperation({ summary: 'Download a role-scoped CSV, XLSX, or PDF export using a signed token' })
+  downloadWithToken(@Param('token') token: string, @Res() res: Response) {
+    const { buffer, contentType, filename } = this.exportsService.exportFromSignedToken(token);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).send(buffer);
+  }
 
   @Get(':dataset')
   @Roles(UserRole.ADMIN, UserRole.UNIVERSITY, UserRole.COLLEGE)

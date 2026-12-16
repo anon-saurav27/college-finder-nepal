@@ -415,17 +415,84 @@ export class CollegesService {
     return ids.map(slug => {
       const c = this.prisma.state.colleges.find(row => row.slug === slug && !row.deletedAt && row.approvalStatus === ApprovalStatus.APPROVED);
       if (!c) throw new NotFoundException('A selected college is no longer listed');
-      const offerings = this.prisma.state.collegePrograms.filter(cp => cp.collegeId === c.id && cp.status === CollegeProgramStatus.ACTIVE)
-        .flatMap(cp => {
-          const p = idx.programById.get(cp.programId);
-          if (!p || p.deletedAt) return [];
-          const fee = idx.feeByCpId.get(cp.id);
-          return [{ name: p.name, duration: p.durationYears, admission: cp.admissionRequirements || cp.eligibility || p.baseEligibility,
-            fee: fee?.verifiedSourceUrl ? fee.totalEstimatedFee : null, source: fee?.verifiedSourceUrl || null,
-            scholarships: (idx.schByCpId.get(cp.id) || []).map(s => s.title) }];
-        });
-      return { id: c.id, slug: c.slug, name: c.name, location: c.address || idx.resolvedLocationByColId.get(c.id)?.cityName,
-        university: idx.uniById.get(c.universityId)?.name, institutionType: c.institutionType, facilities: c.facilities, offerings };
+      const loc = idx.resolvedLocationByColId.get(c.id);
+      const hostel = idx.hostelByColId.get(c.id) || null;
+      const activeCps = this.prisma.state.collegePrograms.filter(
+        (cp) => cp.collegeId === c.id && cp.status === CollegeProgramStatus.ACTIVE,
+      );
+      let maxScholarshipPct = 0;
+      const estFees: number[] = [];
+      let totalSeats = 0;
+      const offerings = activeCps.flatMap((cp) => {
+        const p = idx.programById.get(cp.programId);
+        if (!p || p.deletedAt) return [];
+        const fee = idx.feeByCpId.get(cp.id);
+        const schList = idx.schByCpId.get(cp.id) || [];
+        for (const s of schList) {
+          if (Number(s.percentage || 0) > maxScholarshipPct) {
+            maxScholarshipPct = Number(s.percentage || 0);
+          }
+        }
+        const totalFeeVal = Number(fee?.totalEstimatedFee ?? 0);
+        if (totalFeeVal > 0) estFees.push(totalFeeVal);
+        totalSeats += Number(cp.seats || 0);
+        return [{
+          name: p.name,
+          duration: p.durationYears,
+          admission: cp.admissionRequirements || cp.eligibility || p.baseEligibility,
+          fee: fee?.verifiedSourceUrl ? fee.totalEstimatedFee : null,
+          estimatedFee: fee?.totalEstimatedFee ?? null,
+          seats: cp.seats,
+          source: fee?.verifiedSourceUrl || null,
+          scholarships: schList.map((s) => s.title),
+        }];
+      });
+      const visibleReviews = this.prisma.state.collegeReviews.filter(
+        (r: any) => r.collegeId === c.id && !r.isHidden,
+      );
+      const reviewCount = visibleReviews.length;
+      const ratingAverage =
+        reviewCount > 0
+          ? Number(
+              (
+                visibleReviews.reduce((acc: number, r: any) => acc + Number(r.overallRating || 0), 0) /
+                reviewCount
+              ).toFixed(1),
+            )
+          : 0;
+      return {
+        id: c.id,
+        slug: c.slug,
+        name: c.name,
+        location: c.address || loc?.cityName,
+        districtName: loc?.districtName || '',
+        provinceName: loc?.provinceName || '',
+        university: idx.uniById.get(c.universityId)?.name,
+        institutionType: c.institutionType,
+        establishedYear: c.establishedYear ?? null,
+        contactPhone: c.contactPhone || null,
+        contactEmail: c.contactEmail || null,
+        website: c.website || null,
+        accreditations: Array.isArray(c.accreditations) ? c.accreditations : [],
+        facilities: c.facilities,
+        hostel: hostel
+          ? {
+              isAvailable: hostel.isAvailable,
+              boysAvailable: hostel.boysAvailable,
+              girlsAvailable: hostel.girlsAvailable,
+              monthlyFee: hostel.monthlyFee,
+              capacity: hostel.capacity,
+            }
+          : null,
+        offeringCount: offerings.length,
+        totalSeats,
+        minEstimatedFee: estFees.length > 0 ? Math.min(...estFees) : null,
+        maxEstimatedFee: estFees.length > 0 ? Math.max(...estFees) : null,
+        maxScholarshipPct,
+        reviewCount,
+        ratingAverage,
+        offerings,
+      };
     });
   }
 

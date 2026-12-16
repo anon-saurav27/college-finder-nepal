@@ -274,4 +274,45 @@ describe('Role-Scoped CSV, Excel (XLSX), and PDF Data Exports', () => {
       .parse(binaryParser)
       .expect(200);
   });
+
+  it('mints short-lived signed export links for mobile downloads and enforces tampering/soft-delete checks', async () => {
+    for (const fmt of ['csv', 'xlsx', 'pdf'] as const) {
+      const linkRes = await request(app.getHttpServer())
+        .post('/api/v1/exports/link')
+        .set('Authorization', `Bearer ${tuToken}`)
+        .send({ dataset: 'courses', format: fmt })
+        .expect(201);
+      expect(linkRes.body.downloadPath).toContain('/exports/download/');
+      expect(linkRes.body.filename).toMatch(new RegExp(`\\.${fmt}$`));
+
+      const dlRes = await request(app.getHttpServer())
+        .get(`/api/v1${linkRes.body.downloadPath}`)
+        .buffer(true)
+        .parse(binaryParser)
+        .expect(200);
+      if (fmt === 'pdf') {
+        expect((dlRes.body as Buffer).toString('latin1').startsWith('%PDF-1.4')).toBe(true);
+      } else if (fmt === 'xlsx') {
+        const wb = XLSX.read(dlRes.body, { type: 'buffer' });
+        expect(wb.SheetNames).toContain('Summary');
+      } else {
+        expect((dlRes.body as Buffer).toString('utf-8')).not.toContain(kuName);
+      }
+    }
+
+    await request(app.getHttpServer())
+      .get('/api/v1/exports/download/tampered.token')
+      .expect(401);
+
+    await request(app.getHttpServer())
+      .delete(`/api/v1/admin/colleges/${sxcId}`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .expect(200);
+
+    await request(app.getHttpServer())
+      .post('/api/v1/exports/link')
+      .set('Authorization', `Bearer ${sxcToken}`)
+      .send({ dataset: 'courses', format: 'pdf' })
+      .expect(403);
+  });
 });

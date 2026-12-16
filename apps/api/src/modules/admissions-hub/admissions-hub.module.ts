@@ -1,3 +1,4 @@
+import { randomBytes } from 'crypto';
 import { isExamPublisher } from '../universities/exam-publishers';
 import {
   BadRequestException,
@@ -48,10 +49,24 @@ const examInput = z.object({
 
 @Injectable()
 export class AdmissionsHubService {
+  private readonly receiptTokens = new Map<
+    string,
+    { filename: string; buffer: Buffer; expiresAt: number }
+  >();
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly collegesService: CollegesService,
   ) {}
+
+  private pruneExpiredReceiptTokens() {
+    const now = Date.now();
+    for (const [token, entry] of this.receiptTokens.entries()) {
+      if (entry.expiresAt <= now) {
+        this.receiptTokens.delete(token);
+      }
+    }
+  }
 
   async publishExam(actor: AuthenticatedUser, input: z.infer<typeof examInput>) {
     const university = this.prisma.state.universities.find(u => u.id === actor.universityId && isExamPublisher(u.id) &&
@@ -509,6 +524,37 @@ export class AdmissionsHubService {
       buffer: pdf,
     };
   }
+
+  createApplicationReceiptLink(user: AuthenticatedUser, id: string) {
+    this.pruneExpiredReceiptTokens();
+    const { filename, buffer } = this.buildApplicationReceiptPdf(user, id);
+    const token = randomBytes(24).toString('hex');
+    const expiresInSeconds = 120;
+    this.receiptTokens.set(token, {
+      filename,
+      buffer,
+      expiresAt: Date.now() + expiresInSeconds * 1000,
+    });
+    return {
+      token,
+      downloadPath: `/hub/pdf/application/download/${token}`,
+      filename,
+      expiresInSeconds,
+    };
+  }
+
+  consumeApplicationReceiptToken(token: string) {
+    this.pruneExpiredReceiptTokens();
+    const entry = this.receiptTokens.get(token);
+    if (!entry || entry.expiresAt <= Date.now()) {
+      this.receiptTokens.delete(token);
+      throw new NotFoundException('Receipt download link has expired. Please request a new link.');
+    }
+    return {
+      filename: entry.filename,
+      buffer: entry.buffer,
+    };
+  }
 }
 
 @ApiTags('Admissions Hub, Eligibility, University Entrance Exams & PDF Exports')
@@ -585,6 +631,28 @@ export class AdmissionsHubController {
   @ApiOperation({ summary: 'Download College Admission Brochure PDF' })
   downloadCollegePdf(@Param('idOrSlug') idOrSlug: string, @Res() res: Response) {
     const { filename, buffer } = this.hubService.buildCollegePdf(idOrSlug);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.send(buffer);
+  }
+
+  @Post('pdf/application/:id/link')
+  @Roles(UserRole.USER, UserRole.COLLEGE, UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create signed short-lived link for Application Confirmation Receipt PDF' })
+  createApplicationReceiptLink(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('id') id: string,
+  ) {
+    return this.hubService.createApplicationReceiptLink(user, id);
+  }
+
+  @Public()
+  @Get('pdf/application/download/:token')
+  @ApiOperation({ summary: 'Download official Application Confirmation Receipt PDF via signed token' })
+  downloadApplicationPdfByToken(@Param('token') token: string, @Res() res: Response) {
+    const { filename, buffer } = this.hubService.consumeApplicationReceiptToken(token);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     res.setHeader('X-Content-Type-Options', 'nosniff');

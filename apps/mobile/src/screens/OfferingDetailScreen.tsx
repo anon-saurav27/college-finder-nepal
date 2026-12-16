@@ -8,6 +8,7 @@ import {
   ScrollView,
   Share,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -16,6 +17,11 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import { MobileApiClient } from '../services/mobile-client';
 import { MOBILE_THEME, formatFee } from '../theme/theme';
+import {
+  ApplicationFieldKey,
+  formatApplicationSubmitError,
+  validateApplicationForm,
+} from '../utils/application-validation';
 
 interface OfferingDetailScreenProps {
   client: MobileApiClient;
@@ -24,6 +30,8 @@ interface OfferingDetailScreenProps {
   onSubmitted: () => void;
   isSaved?: boolean;
   onToggleFavorite?: (id: string) => void;
+  isCompared?: boolean;
+  onToggleCompare?: (id: string) => void;
   onOpenCollege?: (collegeIdOrSlug: string) => void;
   onOpenUniversity?: (universityIdOrSlug: string) => void;
 }
@@ -38,6 +46,8 @@ export function OfferingDetailScreen({
   onSubmitted,
   isSaved = false,
   onToggleFavorite,
+  isCompared = false,
+  onToggleCompare,
   onOpenCollege,
   onOpenUniversity,
 }: OfferingDetailScreenProps) {
@@ -61,7 +71,42 @@ export function OfferingDetailScreen({
   const [submitting, setSubmitting] = useState(false);
   const [submitMsg, setSubmitMsg] = useState<string | null>(null);
   const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ApplicationFieldKey, string>>>({});
   const [existingApp, setExistingApp] = useState<any | null>(null);
+
+  const clearFieldError = (key: ApplicationFieldKey) => {
+    setFieldErrors((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  };
+
+  // Live Scholarship & Net Fee Estimator
+  const [estGpa, setEstGpa] = useState(3.6);
+  const [estTier, setEstTier] = useState<'top10' | 'top25' | 'pass'>('top25');
+  const [estNeedQuota, setEstNeedQuota] = useState(false);
+  const [estIncludeHostel, setEstIncludeHostel] = useState(false);
+  const [estimate, setEstimate] = useState<any>(null);
+
+  useEffect(() => {
+    let active = true;
+    client
+      .estimateOfferingFees(offeringId, {
+        gpa: estGpa,
+        entranceTier: estTier,
+        needQuota: estNeedQuota,
+        includeHostel: estIncludeHostel,
+      })
+      .then((res) => {
+        if (active) setEstimate(res);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [client, offeringId, estGpa, estTier, estNeedQuota, estIncludeHostel]);
 
   useEffect(() => {
     let active = true;
@@ -69,7 +114,11 @@ export function OfferingDetailScreen({
     client
       .getOfferingDetail(offeringId)
       .then((d) => {
-        if (active) setDetail(d);
+        if (!active) return;
+        setDetail(d);
+        if (Array.isArray(d?.intakeMonths) && d.intakeMonths.length > 0) {
+          setIntake((prev) => prev.trim() || String(d.intakeMonths[0]));
+        }
       })
       .catch((err: any) => {
         if (active) setError(err?.message || 'Failed to load offering.');
@@ -130,31 +179,53 @@ export function OfferingDetailScreen({
 
   const handleApply = async () => {
     if (submitting || existingApp) return;
-    if (!client.currentUser) { setSubmitErr('Sign in on the Profile tab to apply.'); return; }
-    if (!consent) { setSubmitErr('Consent is required to submit your application.'); return; }
+    if (!client.currentUser) {
+      setSubmitErr('Please sign in on the Profile tab to apply.');
+      return;
+    }
+
+    const validation = validateApplicationForm({
+      fullName,
+      email,
+      phone,
+      gpa,
+      prevSchool,
+      passingYear,
+      intake,
+      birthDate,
+      address,
+      consent,
+    });
+    if (!validation.isValid) {
+      setFieldErrors(validation.fieldErrors);
+      setSubmitErr(validation.summaryMessage);
+      return;
+    }
+
+    setFieldErrors({});
     setSubmitting(true);
     setSubmitErr(null);
     setSubmitMsg(null);
     try {
       const created = await client.submitApplication({
         collegeProgramId: offeringId,
-        preferredIntake: intake,
-        fullName,
-        email,
-        phone,
-        dateOfBirth: birthDate,
+        preferredIntake: intake.trim(),
+        fullName: fullName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        dateOfBirth: birthDate.trim(),
         gender,
-        address,
-        gpaOrPercentage: Number(gpa),
-        previousInstitution: prevSchool,
-        passingYear: Number(passingYear),
+        address: address.trim(),
+        gpaOrPercentage: Number(gpa.trim()),
+        previousInstitution: prevSchool.trim(),
+        passingYear: Number(passingYear.trim()),
         consentGiven: true,
       }, documents.map(doc => ({uri:doc.uri,name:doc.name,type:doc.mimeType || 'application/octet-stream'})));
       setExistingApp(created);
       setSubmitMsg(`Application #${String(created.id).slice(0, 8)} submitted!`);
       onSubmitted();
     } catch (err: any) {
-      setSubmitErr(err?.message || 'Sign in as a Student on Profile before applying.');
+      setSubmitErr(formatApplicationSubmitError(err));
     } finally { setSubmitting(false); }
   };
 
@@ -203,6 +274,19 @@ export function OfferingDetailScreen({
             <Ionicons name="share-social-outline" size={15} color={MOBILE_THEME.colors.primary} />
             <Text style={styles.saveChipText}>Share</Text>
           </TouchableOpacity>
+          {onToggleCompare && (
+            <TouchableOpacity
+              style={[styles.saveChip, isCompared && styles.saveChipActive]}
+              onPress={() => onToggleCompare(offeringId)}
+            >
+              <Ionicons
+                name="git-compare-outline"
+                size={15}
+                color={MOBILE_THEME.colors.primary}
+              />
+              <Text style={styles.saveChipText}>{isCompared ? 'Comparing ✓' : 'Compare'}</Text>
+            </TouchableOpacity>
+          )}
           {onToggleFavorite && (
             <TouchableOpacity
               style={[styles.saveChip, isSaved && styles.saveChipActive]}
@@ -249,7 +333,7 @@ export function OfferingDetailScreen({
         >
           <Ionicons name="document-text-outline" size={14} color={MOBILE_THEME.colors.primary} />
           <Text style={styles.entityChipText} numberOfLines={1}>
-            Brochure PDF
+            Fee &amp; Syllabus PDF
           </Text>
         </TouchableOpacity>
         {onOpenCollege && detail.college && (
@@ -292,11 +376,86 @@ export function OfferingDetailScreen({
         )}
         <Text style={styles.mutedText}>Eligibility: {detail.eligibility}</Text>
 
-        {detail.scholarships?.map((award: {id:string; title:string; criteria:string; percentage:number}) =>
+        {detail.scholarships?.map((award: {id:string; title:string; criteria:string; percentage:number; seatsCount?:number|null; minGpa?:number|null; meritTier?:string|null}) =>
           <View key={award.id} style={styles.estBox}><Text style={styles.estTitle}>{award.title}</Text>
-            <Text>{award.criteria}</Text><Text>{award.percentage}% scholarship</Text>
-            {detail.feeStructure?.totalEstimatedFee != null && <Text>Estimated fee with award: {formatFee(Math.round(detail.feeStructure.totalEstimatedFee * (1 - award.percentage / 100)))}</Text>}
+            <Text style={styles.mutedText}>{award.criteria}</Text>
+            <Text style={styles.estResult}>
+              {award.percentage}% waiver
+              {award.seatsCount ? ` • ${award.seatsCount} seats` : ''}
+              {award.minGpa ? ` • Min +2 GPA ${award.minGpa}` : ''}
+              {award.meritTier ? ` • Tier: ${award.meritTier}` : ''}
+            </Text>
+            {detail.feeStructure?.totalEstimatedFee != null && <Text style={styles.mutedText}>Estimated fee with award: {formatFee(Math.round(detail.feeStructure.totalEstimatedFee * (1 - award.percentage / 100)))}</Text>}
           </View>)}
+      </View>
+
+      {/* Interactive Scholarship & Net Fee Estimator */}
+      <View style={styles.card}>
+        <Text style={styles.sectionTitle}>Scholarship &amp; Net Fee Estimator</Text>
+        <Text style={styles.mutedText}>Your +2 / Equivalent GPA</Text>
+        <View style={styles.badgeRow}>
+          {[4.0, 3.7, 3.4, 3.0, 2.6].map((g) => (
+            <TouchableOpacity
+              key={g}
+              onPress={() => setEstGpa(g)}
+              style={[styles.gpaChip, estGpa === g && styles.gpaChipActive]}
+            >
+              <Text style={[styles.gpaChipText, estGpa === g && styles.gpaChipTextActive]}>
+                {g.toFixed(1)} GPA
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <Text style={styles.mutedText}>Entrance Merit Tier</Text>
+        <View style={styles.badgeRow}>
+          {(
+            [
+              ['top10', 'Top 10% Rank'],
+              ['top25', 'Top 25% Merit'],
+              ['pass', 'Standard Pass'],
+            ] as const
+          ).map(([tier, label]) => (
+            <TouchableOpacity
+              key={tier}
+              onPress={() => setEstTier(tier)}
+              style={[styles.gpaChip, estTier === tier && styles.gpaChipActive]}
+            >
+              <Text style={[styles.gpaChipText, estTier === tier && styles.gpaChipTextActive]}>
+                {label}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={styles.topActionRow}>
+          <Text style={styles.mutedText}>Inclusive / Need Quota (+15%)</Text>
+          <Switch value={estNeedQuota} onValueChange={setEstNeedQuota} />
+        </View>
+        <View style={styles.topActionRow}>
+          <Text style={styles.mutedText}>Include Hostel Estimate</Text>
+          <Switch value={estIncludeHostel} onValueChange={setEstIncludeHostel} />
+        </View>
+        {estimate && (
+          <View style={styles.estBox}>
+            <Text style={styles.estTitle}>
+              Applied Scholarship: {estimate.appliedPct}% Waiver (Max Listed: {estimate.maxOfferedPct}%)
+            </Text>
+            <Text style={styles.mutedText}>
+              Estimated Savings: {formatFee(estimate.estimatedSavings)} • Net Tuition/Term:{' '}
+              {formatFee(estimate.netTuitionPerTerm)}
+            </Text>
+            <Text style={styles.feeText}>
+              Estimated Payable Total: {formatFee(estimate.allInTotal)}
+            </Text>
+            {estimate.matchedScholarship && (
+              <Text style={styles.mutedText}>
+                Matched College Rule: {estimate.matchedScholarship.title}
+                {estimate.matchedScholarship.seatsCount
+                  ? ` (${estimate.matchedScholarship.seatsCount} seats)`
+                  : ''}
+              </Text>
+            )}
+          </View>
+        )}
       </View>
 
       {/* Campus Gallery Strip */}
@@ -361,26 +520,170 @@ export function OfferingDetailScreen({
           </View>
         ) : (
           <>
-            <TextInput value={fullName} onChangeText={setFullName} placeholder="Full Name" style={styles.input} />
-            <TextInput value={email} onChangeText={setEmail} placeholder="Email" style={styles.input} />
-            <TextInput value={phone} onChangeText={setPhone} placeholder="+977-9841234567" style={styles.input} />
-            <TextInput value={gpa} onChangeText={setGpa} placeholder="GPA" style={styles.input} />
-            <TextInput value={prevSchool} onChangeText={setPrevSchool} placeholder="Previous School" style={styles.input} />
-            <TextInput value={passingYear} onChangeText={setPassingYear} placeholder="Passing Year" style={styles.input} />
-            <TextInput value={intake} onChangeText={setIntake} placeholder="Preferred intake (month and year)" style={styles.input} />
-            <TextInput value={birthDate} onChangeText={setBirthDate} placeholder="Date of birth (YYYY-MM-DD)" style={styles.input} />
-            <TextInput value={address} onChangeText={setAddress} placeholder="Address" style={styles.input} />
-            <Text>Gender</Text>
-            {(['Male','Female','Other','Prefer not to say'] as const).map(value =>
-              <TouchableOpacity key={value} accessibilityRole="radio" accessibilityState={{checked:gender === value}} onPress={() => setGender(value)}>
-                <Text style={styles.subjectRow}>{gender === value ? '[x]' : '[ ]'} {value}</Text></TouchableOpacity>)}
-            <TouchableOpacity style={styles.input} onPress={() => void chooseDocuments()}><Text>Attach documents (PDF, JPG or PNG)</Text></TouchableOpacity>
-            {documents.map((doc,index) => <TouchableOpacity key={doc.uri + index} accessibilityLabel={'Remove ' + doc.name}
-              onPress={() => setDocuments(documents.filter((_,i) => i !== index))}><Text>{doc.name} ? Remove</Text></TouchableOpacity>)}
-            <TouchableOpacity accessibilityRole="checkbox" accessibilityState={{checked:consent}} onPress={() => setConsent(!consent)}>
-              <Text style={styles.subjectRow}>{consent ? '[x]' : '[ ]'} I agree to share my application with {detail.college?.name || 'this college'} for admission review.</Text>
+            <TextInput
+              value={fullName}
+              onChangeText={(v) => { setFullName(v); clearFieldError('fullName'); }}
+              placeholder="Full Name"
+              style={[styles.input, fieldErrors.fullName && styles.inputError]}
+            />
+            {fieldErrors.fullName ? <Text style={styles.fieldErrorText}>{fieldErrors.fullName}</Text> : null}
+
+            <TextInput
+              value={email}
+              onChangeText={(v) => { setEmail(v); clearFieldError('email'); }}
+              placeholder="Email"
+              keyboardType="email-address"
+              autoCapitalize="none"
+              style={[styles.input, fieldErrors.email && styles.inputError]}
+            />
+            {fieldErrors.email ? <Text style={styles.fieldErrorText}>{fieldErrors.email}</Text> : null}
+
+            <TextInput
+              value={phone}
+              onChangeText={(v) => { setPhone(v); clearFieldError('phone'); }}
+              placeholder="+977-9841234567"
+              keyboardType="phone-pad"
+              style={[styles.input, fieldErrors.phone && styles.inputError]}
+            />
+            {fieldErrors.phone ? <Text style={styles.fieldErrorText}>{fieldErrors.phone}</Text> : null}
+
+            <TextInput
+              value={gpa}
+              onChangeText={(v) => { setGpa(v); clearFieldError('gpa'); }}
+              placeholder="GPA"
+              keyboardType="decimal-pad"
+              style={[styles.input, fieldErrors.gpa && styles.inputError]}
+            />
+            {fieldErrors.gpa ? <Text style={styles.fieldErrorText}>{fieldErrors.gpa}</Text> : null}
+
+            <TextInput
+              value={prevSchool}
+              onChangeText={(v) => { setPrevSchool(v); clearFieldError('prevSchool'); }}
+              placeholder="Previous School"
+              style={[styles.input, fieldErrors.prevSchool && styles.inputError]}
+            />
+            {fieldErrors.prevSchool ? <Text style={styles.fieldErrorText}>{fieldErrors.prevSchool}</Text> : null}
+
+            <TextInput
+              value={passingYear}
+              onChangeText={(v) => { setPassingYear(v); clearFieldError('passingYear'); }}
+              placeholder="Passing Year"
+              keyboardType="number-pad"
+              style={[styles.input, fieldErrors.passingYear && styles.inputError]}
+            />
+            {fieldErrors.passingYear ? <Text style={styles.fieldErrorText}>{fieldErrors.passingYear}</Text> : null}
+
+            <TextInput
+              value={intake}
+              onChangeText={(v) => { setIntake(v); clearFieldError('intake'); }}
+              placeholder="Preferred intake (month and year)"
+              style={[styles.input, fieldErrors.intake && styles.inputError]}
+            />
+            {fieldErrors.intake ? <Text style={styles.fieldErrorText}>{fieldErrors.intake}</Text> : null}
+
+            <TextInput
+              value={birthDate}
+              onChangeText={(v) => { setBirthDate(v); clearFieldError('birthDate'); }}
+              placeholder="Date of birth (YYYY-MM-DD)"
+              style={[styles.input, fieldErrors.birthDate && styles.inputError]}
+            />
+            {fieldErrors.birthDate ? <Text style={styles.fieldErrorText}>{fieldErrors.birthDate}</Text> : null}
+
+            <TextInput
+              value={address}
+              onChangeText={(v) => { setAddress(v); clearFieldError('address'); }}
+              placeholder="Address"
+              style={[styles.input, fieldErrors.address && styles.inputError]}
+            />
+            {fieldErrors.address ? <Text style={styles.fieldErrorText}>{fieldErrors.address}</Text> : null}
+
+            <Text style={styles.fieldLabel}>Gender</Text>
+            <View style={styles.radioGrid}>
+              {(['Male', 'Female', 'Other', 'Prefer not to say'] as const).map((value) => {
+                const selected = gender === value;
+                return (
+                  <TouchableOpacity
+                    key={value}
+                    accessibilityRole="radio"
+                    accessibilityState={{ checked: selected }}
+                    onPress={() => setGender(value)}
+                    style={[styles.radioCard, selected && styles.radioCardActive]}
+                  >
+                    <View style={[styles.radioOuter, selected && styles.radioOuterActive]}>
+                      {selected ? <View style={styles.radioInner} /> : null}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.radioLabel, selected && styles.radioLabelActive]}
+                    >
+                      {value}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <TouchableOpacity style={styles.uploadBtn} onPress={() => void chooseDocuments()}>
+              <Ionicons name="cloud-upload-outline" size={18} color={MOBILE_THEME.colors.primary} />
+              <Text style={styles.uploadBtnText}>Attach documents (PDF, JPG, PNG)</Text>
             </TouchableOpacity>
-            <TouchableOpacity disabled={submitting} style={styles.submitBtn} onPress={() => void handleApply()}>
+
+            {documents.length > 0 && (
+              <View style={styles.docList}>
+                {documents.map((doc, index) => (
+                  <TouchableOpacity
+                    key={doc.uri + index}
+                    accessibilityLabel={'Remove ' + doc.name}
+                    onPress={() => setDocuments(documents.filter((_, i) => i !== index))}
+                    style={styles.docChip}
+                  >
+                    <Ionicons name="document-outline" size={14} color={MOBILE_THEME.colors.primary} />
+                    <Text numberOfLines={1} style={styles.docChipText}>
+                      {doc.name}
+                    </Text>
+                    <Ionicons name="close-circle" size={16} color={MOBILE_THEME.colors.danger} />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+
+            <TouchableOpacity
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: consent }}
+              onPress={() => {
+                setConsent(!consent);
+                clearFieldError('consent');
+              }}
+              style={[
+                styles.checkboxCard,
+                consent && styles.checkboxCardActive,
+                fieldErrors.consent && styles.inputError,
+              ]}
+            >
+              <View style={[styles.checkboxBox, consent && styles.checkboxBoxChecked]}>
+                {consent ? <Ionicons name="checkmark" size={14} color="#FFFFFF" /> : null}
+              </View>
+              <View style={styles.checkboxTextWrap}>
+                <Text style={styles.checkboxTitle}>Agree to continue</Text>
+                <Text style={styles.checkboxSub}>
+                  I agree to share my application details with {detail.college?.name || 'this college'} for admission review.
+                </Text>
+              </View>
+            </TouchableOpacity>
+            {fieldErrors.consent ? <Text style={styles.fieldErrorText}>{fieldErrors.consent}</Text> : null}
+
+            {submitErr ? (
+              <View style={styles.submitAlertBox}>
+                <Ionicons name="alert-circle-outline" size={16} color="#B91C1C" />
+                <Text style={styles.submitAlertText}>{submitErr}</Text>
+              </View>
+            ) : null}
+
+            <TouchableOpacity
+              disabled={submitting}
+              style={[styles.submitBtn, (!consent || submitting) && styles.submitBtnDimmed]}
+              onPress={() => void handleApply()}
+            >
               <Text style={styles.submitBtnText}>{submitting ? 'Submitting...' : 'Submit application'}</Text>
             </TouchableOpacity>
           </>
@@ -515,10 +818,177 @@ const styles = StyleSheet.create({
   submitBtn: {
     backgroundColor: MOBILE_THEME.colors.primary,
     borderRadius: 10,
-    paddingVertical: 11,
+    paddingVertical: 12,
     alignItems: 'center',
   },
+  submitBtnDimmed: {
+    opacity: 0.72,
+  },
   submitBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  fieldLabel: { fontSize: 12, fontWeight: '700', color: MOBILE_THEME.colors.text, marginTop: 4 },
+  radioGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  radioCard: {
+    width: '48.5%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    borderWidth: 1,
+    borderColor: MOBILE_THEME.colors.accentBorder,
+    borderRadius: 11,
+    backgroundColor: '#FFFFFF',
+    paddingHorizontal: 11,
+    paddingVertical: 10,
+  },
+  radioCardActive: {
+    borderColor: MOBILE_THEME.colors.primary,
+    backgroundColor: MOBILE_THEME.colors.accentBg,
+  },
+  radioOuter: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: '#94A3B8',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#FFFFFF',
+  },
+  radioOuterActive: {
+    borderColor: MOBILE_THEME.colors.primary,
+  },
+  radioInner: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: MOBILE_THEME.colors.primary,
+  },
+  radioLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: MOBILE_THEME.colors.textMuted,
+    flex: 1,
+  },
+  radioLabelActive: {
+    color: MOBILE_THEME.colors.primary,
+    fontWeight: '700',
+  },
+  uploadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: MOBILE_THEME.colors.primary,
+    backgroundColor: MOBILE_THEME.colors.accentBg,
+    borderRadius: 11,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    marginTop: 2,
+  },
+  uploadBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: MOBILE_THEME.colors.primary,
+  },
+  docList: {
+    gap: 6,
+  },
+  docChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#F8FAFC',
+    borderWidth: 1,
+    borderColor: MOBILE_THEME.colors.accentBorder,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  docChipText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+    color: MOBILE_THEME.colors.text,
+  },
+  checkboxCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: MOBILE_THEME.colors.accentBorder,
+    borderRadius: 12,
+    backgroundColor: '#F8FAFC',
+    padding: 12,
+    marginTop: 2,
+  },
+  checkboxCardActive: {
+    borderColor: MOBILE_THEME.colors.primary,
+    backgroundColor: MOBILE_THEME.colors.accentBg,
+  },
+  checkboxBox: {
+    width: 22,
+    height: 22,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: '#94A3B8',
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 1,
+  },
+  checkboxBoxChecked: {
+    borderColor: MOBILE_THEME.colors.primary,
+    backgroundColor: MOBILE_THEME.colors.primary,
+  },
+  checkboxTextWrap: {
+    flex: 1,
+    gap: 2,
+  },
+  checkboxTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: MOBILE_THEME.colors.text,
+  },
+  checkboxSub: {
+    fontSize: 12,
+    lineHeight: 17,
+    color: MOBILE_THEME.colors.textMuted,
+  },
   errorText: { color: MOBILE_THEME.colors.danger, fontSize: 12 },
+  inputError: {
+    borderColor: '#EF4444',
+    backgroundColor: '#FEF2F2',
+  },
+  fieldErrorText: {
+    color: '#DC2626',
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: -4,
+    marginBottom: 2,
+    paddingHorizontal: 2,
+  },
+  submitAlertBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+  },
+  submitAlertText: {
+    flex: 1,
+    color: '#991B1B',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
   successText: { color: MOBILE_THEME.colors.success, fontSize: 12 },
 });

@@ -15,6 +15,7 @@ import {
 import { API_BASE_URL } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
 import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import { PaginationBar } from '@/components/PaginationBar';
 import { useDebouncedValue } from '@/lib/useDebouncedValue';
 
@@ -435,6 +436,8 @@ export default function AdminDashboardPage() {
           onFeedback={setFeedback}
         />
       )}
+
+      <ChangePasswordCard token={token ?? undefined} />
 
       {/* Live Stats Overview */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-6">

@@ -19,6 +19,7 @@ import {
 import { API_BASE_URL, formatNpr } from '@/lib/api-data';
 import { mapApiApplication, SubmittedApplicationItem, useApp } from '@/components/AppProvider';
 import { DataExportPanel, ExportDatasetOption } from '@/components/DataExportPanel';
+import { ChangePasswordCard } from '@/components/ChangePasswordCard';
 import { SoftDeletedInstitutionGate } from '@/components/SoftDeletedInstitutionGate';
 import { PaginationBar } from '@/components/PaginationBar';
 import { AwardSummary, CollegeAwardApproval } from '@/components/AdmissionAward';
@@ -98,9 +99,26 @@ export default function CollegeDashboardPage() {
   const [entranceExam, setEntranceExam] = useState('University Entrance Exam');
   const [careerProspects, setCareerProspects] = useState('Software Engineer, Systems Analyst, Project Lead.');
   const [newOfferingTiers, setNewOfferingTiers] = useState<ScholarshipTierDraft[]>([]);
-  const [editingSchOfferingId, setEditingSchOfferingId] = useState<string | null>(null);
+  const [editingOfferingId, setEditingOfferingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState({
+    seats: '48',
+    status: 'ACTIVE' as 'ACTIVE' | 'INACTIVE',
+    intakeMonths: '',
+    minGpa: '',
+    entranceExam: '',
+    eligibility: '',
+    admissionRequirements: '',
+    careerProspects: '',
+    durationNotes: '',
+    admissionFee: '0',
+    tuitionPerTerm: '0',
+    otherFees: '0',
+    totalEstimatedFee: '0',
+    feeSource: '',
+    feeNotes: '',
+  });
   const [editingSchTiers, setEditingSchTiers] = useState<ScholarshipTierDraft[]>([]);
-  const [savingSchOffering, setSavingSchOffering] = useState(false);
+  const [savingOffering, setSavingOffering] = useState(false);
 
   // College Profile & Hostel edit state
   const [desc, setDesc] = useState('');
@@ -385,19 +403,66 @@ export default function CollegeDashboardPage() {
     }
   };
 
-  const handleSaveOfferingScholarships = async (offeringId: string) => {
+  const startEditingOffering = (off: any) => {
+    const tiers = Array.isArray(off.scholarships) ? off.scholarships : [];
+    const fee = off.feeStructure || {};
+    setEditingOfferingId(off.id);
+    setEditDraft({
+      seats: String(off.seats ?? 48),
+      status: off.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE',
+      intakeMonths: Array.isArray(off.intakeMonths) ? off.intakeMonths.join(', ') : '',
+      minGpa: off.minGpa != null ? String(off.minGpa) : '',
+      entranceExam: off.entranceExam || '',
+      eligibility: off.eligibility || '',
+      admissionRequirements: off.admissionRequirements || '',
+      careerProspects: off.careerProspects || '',
+      durationNotes: off.durationNotes || '',
+      admissionFee: String(fee.admissionFee ?? 0),
+      tuitionPerTerm: String(fee.tuitionPerTerm ?? 0),
+      otherFees: String(fee.otherFees ?? 0),
+      totalEstimatedFee: String(fee.totalEstimatedFee ?? off.totalEstimatedFee ?? 0),
+      feeSource: fee.verifiedSourceUrl || '',
+      feeNotes: fee.notes || '',
+    });
+    setEditingSchTiers(mapApiScholarshipsToDrafts(tiers));
+  };
+
+  const handleSaveOfferingEdit = async (offeringId: string) => {
     if (!token || !collegeId) return;
-    setSavingSchOffering(true);
+    setSavingOffering(true);
     setFeedback(null);
     try {
-      const payload = toScholarshipPayload(editingSchTiers);
+      const schPayload = toScholarshipPayload(editingSchTiers);
       const res = await fetch(`${API_BASE_URL}/colleges/${collegeId}/programs/${offeringId}`, {
         method: 'PATCH',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ scholarships: payload }),
+        body: JSON.stringify({
+          seats: Number(editDraft.seats) || 1,
+          status: editDraft.status,
+          intakeMonths: editDraft.intakeMonths
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          minGpa: editDraft.minGpa.trim() ? Number(editDraft.minGpa) : null,
+          entranceExam: editDraft.entranceExam.trim() || null,
+          eligibility: editDraft.eligibility.trim(),
+          admissionRequirements: editDraft.admissionRequirements.trim(),
+          careerProspects: editDraft.careerProspects.trim(),
+          durationNotes: editDraft.durationNotes.trim(),
+          feeStructure: {
+            admissionFee: Number(editDraft.admissionFee) || 0,
+            tuitionPerTerm: Number(editDraft.tuitionPerTerm) || 0,
+            otherFees: Number(editDraft.otherFees) || 0,
+            totalEstimatedFee: Number(editDraft.totalEstimatedFee) || 0,
+            verifiedSourceUrl: editDraft.feeSource.trim() || null,
+            notes: editDraft.feeNotes.trim() || null,
+            currency: 'NPR',
+          },
+          scholarships: schPayload,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -406,20 +471,20 @@ export default function CollegeDashboardPage() {
           : '';
         setFeedback({
           type: 'err',
-          text: detail || data?.message || `Failed to update scholarship rules (${res.status}).`,
+          text: detail || data?.message || `Failed to update program offering (${res.status}).`,
         });
         return;
       }
-      setEditingSchOfferingId(null);
+      setEditingOfferingId(null);
       setFeedback({
         type: 'ok',
-        text: `Updated ${payload.length} scholarship rule${payload.length === 1 ? '' : 's'} for "${data?.program?.name || 'course'}".`,
+        text: `Updated details, fees, and ${schPayload.length} scholarship rule${schPayload.length === 1 ? '' : 's'} for "${data?.program?.name || 'program'}".`,
       });
       await loadDashboard();
     } catch {
-      setFeedback({ type: 'err', text: 'Network error updating course scholarships.' });
+      setFeedback({ type: 'err', text: 'Network error updating program offering details.' });
     } finally {
-      setSavingSchOffering(false);
+      setSavingOffering(false);
     }
   };
 
@@ -599,6 +664,8 @@ export default function CollegeDashboardPage() {
           onFeedback={setFeedback}
         />
       )}
+
+      <ChangePasswordCard token={token ?? undefined} />
 
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
@@ -845,12 +912,12 @@ export default function CollegeDashboardPage() {
                     (sum: number, s: any) => sum + (Number(s.seatsCount) > 0 ? Number(s.seatsCount) : 0),
                     0,
                   );
-                  const isEditing = editingSchOfferingId === off.id;
+                  const isEditing = editingOfferingId === off.id;
                   return (
                     <div
                       key={off.id}
                       className={`rounded-xl border border-slate-200 p-4 dark:border-slate-800 ${
-                        isEditing ? 'md:col-span-2' : ''
+                        isEditing ? 'md:col-span-2 bg-slate-50/50 dark:bg-slate-900/50' : ''
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -864,6 +931,7 @@ export default function CollegeDashboardPage() {
                               off.feeStructure?.totalEstimatedFee ?? off.totalEstimatedFee ?? 0,
                             )}{' '}
                             • {off.status}
+                            {off.minGpa != null ? ` • Min GPA ${off.minGpa}` : ''}
                             {totalSchSeats > 0 ? ` • ${totalSchSeats} scholarship seats` : ''}
                           </div>
                         </div>
@@ -872,15 +940,14 @@ export default function CollegeDashboardPage() {
                             type="button"
                             onClick={() => {
                               if (isEditing) {
-                                setEditingSchOfferingId(null);
+                                setEditingOfferingId(null);
                               } else {
-                                setEditingSchOfferingId(off.id);
-                                setEditingSchTiers(mapApiScholarshipsToDrafts(tiers));
+                                startEditingOffering(off);
                               }
                             }}
                             className="rounded-lg border border-blue-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300"
                           >
-                            {isEditing ? 'Close Rules' : `Scholarships (${tiers.length})`}
+                            {isEditing ? 'Close Editor' : `Edit Details & Scholarships (${tiers.length})`}
                           </button>
                           <Link
                             href={`/offerings/${off.id}`}
@@ -892,27 +959,189 @@ export default function CollegeDashboardPage() {
                       </div>
 
                       {isEditing && (
-                        <div className="mt-4 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+                        <div className="mt-4 space-y-4 border-t border-slate-200 pt-4 dark:border-slate-800">
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Seats</span>
+                              <input
+                                type="number"
+                                min={1}
+                                value={editDraft.seats}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, seats: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Status</span>
+                              <select
+                                value={editDraft.status}
+                                onChange={(e) =>
+                                  setEditDraft((d) => ({
+                                    ...d,
+                                    status: e.target.value as 'ACTIVE' | 'INACTIVE',
+                                  }))
+                                }
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              >
+                                <option value="ACTIVE">ACTIVE</option>
+                                <option value="INACTIVE">INACTIVE</option>
+                              </select>
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Intake Months</span>
+                              <input
+                                type="text"
+                                value={editDraft.intakeMonths}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, intakeMonths: e.target.value }))}
+                                placeholder="September, February"
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Admission Fee (NPR)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editDraft.admissionFee}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, admissionFee: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Tuition Per Term (NPR)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editDraft.tuitionPerTerm}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, tuitionPerTerm: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Total Estimated Fee (NPR)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editDraft.totalEstimatedFee}
+                                onChange={(e) =>
+                                  setEditDraft((d) => ({ ...d, totalEstimatedFee: e.target.value }))
+                                }
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Other Fees (NPR)</span>
+                              <input
+                                type="number"
+                                min={0}
+                                value={editDraft.otherFees}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, otherFees: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Min GPA (0–4.0)</span>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min={0}
+                                max={4}
+                                value={editDraft.minGpa}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, minGpa: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Entrance Exam</span>
+                              <input
+                                type="text"
+                                value={editDraft.entranceExam}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, entranceExam: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs sm:col-span-2">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Eligibility Criteria</span>
+                              <textarea
+                                rows={2}
+                                value={editDraft.eligibility}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, eligibility: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Duration / Shift Notes</span>
+                              <input
+                                type="text"
+                                value={editDraft.durationNotes}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, durationNotes: e.target.value }))}
+                                placeholder="Morning / Day Shift"
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs sm:col-span-2">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Admission Requirements</span>
+                              <input
+                                type="text"
+                                value={editDraft.admissionRequirements}
+                                onChange={(e) =>
+                                  setEditDraft((d) => ({ ...d, admissionRequirements: e.target.value }))
+                                }
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Fee Source URL (optional)</span>
+                              <input
+                                type="url"
+                                value={editDraft.feeSource}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, feeSource: e.target.value }))}
+                                placeholder="https://..."
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs sm:col-span-2">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Career Prospects</span>
+                              <input
+                                type="text"
+                                value={editDraft.careerProspects}
+                                onChange={(e) =>
+                                  setEditDraft((d) => ({ ...d, careerProspects: e.target.value }))
+                                }
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                            <label className="block text-xs">
+                              <span className="font-semibold text-slate-700 dark:text-slate-200">Fee Notes (optional)</span>
+                              <input
+                                type="text"
+                                value={editDraft.feeNotes}
+                                onChange={(e) => setEditDraft((d) => ({ ...d, feeNotes: e.target.value }))}
+                                className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-800"
+                              />
+                            </label>
+                          </div>
+
                           <CollegeScholarshipEditor
                             tiers={editingSchTiers}
                             onChange={setEditingSchTiers}
-                            courseSeats={Number(off.seats || 0)}
+                            courseSeats={Number(editDraft.seats || 0)}
                           />
                           <div className="flex justify-end gap-2">
                             <button
                               type="button"
-                              onClick={() => setEditingSchOfferingId(null)}
+                              onClick={() => setEditingOfferingId(null)}
                               className="rounded-xl border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
                             >
                               Cancel
                             </button>
                             <button
                               type="button"
-                              disabled={savingSchOffering}
-                              onClick={() => handleSaveOfferingScholarships(off.id)}
+                              disabled={savingOffering}
+                              onClick={() => void handleSaveOfferingEdit(off.id)}
                               className="rounded-xl bg-blue-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-60"
                             >
-                              {savingSchOffering ? 'Saving...' : 'Save Scholarship Rules'}
+                              {savingOffering ? 'Saving...' : 'Save Program Changes'}
                             </button>
                           </div>
                         </div>

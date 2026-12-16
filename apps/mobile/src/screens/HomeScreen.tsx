@@ -20,6 +20,8 @@ interface HomeScreenProps {
   onGoSearch: (initialQuery?: string) => void;
   onScholarships: () => void;
   onOpenHub?: () => void;
+  onOpenMap?: () => void;
+  onOpenPortal?: () => void;
 }
 
 const DEFAULT_HERO =
@@ -33,6 +35,8 @@ export function HomeScreen({
   onGoSearch,
   onScholarships,
   onOpenHub,
+  onOpenMap,
+  onOpenPortal,
 }: HomeScreenProps) {
   const [homeData, setHomeData] = useState<any>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -143,18 +147,49 @@ export function HomeScreen({
         ))}
       </ScrollView>
 
-      <TouchableOpacity style={styles.matcherBanner} onPress={onScholarships}><Text style={styles.matcherBannerTitle}>Find scholarships</Text></TouchableOpacity>
-      {onOpenHub && (
-        <TouchableOpacity style={styles.matcherBanner} onPress={onOpenHub}>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.matcherBannerTitle}>University entrance exams</Text>
-            <Text style={styles.matcherBannerSub}>
-              View university exam dates and application deadlines
-            </Text>
-          </View>
-          <Text style={styles.matcherBannerAction}>Open →</Text>
+      {/* Quick Action Hub Grid */}
+      <View style={styles.quickGrid}>
+        {onOpenMap && (
+          <TouchableOpacity style={styles.quickTile} onPress={onOpenMap}>
+            <Ionicons name="map-outline" size={20} color={MOBILE_THEME.colors.primary} />
+            <Text style={styles.quickTitle}>Campus Map</Text>
+            <Text style={styles.quickSub}>77 districts &amp; GPS pins</Text>
+          </TouchableOpacity>
+        )}
+        <TouchableOpacity style={styles.quickTile} onPress={onScholarships}>
+          <Ionicons name="ribbon-outline" size={20} color={MOBILE_THEME.colors.primary} />
+          <Text style={styles.quickTitle}>Scholarships</Text>
+          <Text style={styles.quickSub}>Merit &amp; +2 waivers</Text>
         </TouchableOpacity>
-      )}
+        {onOpenHub && (
+          <TouchableOpacity style={styles.quickTile} onPress={onOpenHub}>
+            <Ionicons name="calendar-outline" size={20} color={MOBILE_THEME.colors.primary} />
+            <Text style={styles.quickTitle}>Entrance Exams</Text>
+            <Text style={styles.quickSub}>Dates &amp; deadlines</Text>
+          </TouchableOpacity>
+        )}
+        {onOpenPortal &&
+        client.currentUser &&
+        ['ADMIN', 'UNIVERSITY', 'COLLEGE'].includes(client.currentUser.role) ? (
+          <TouchableOpacity style={[styles.quickTile, styles.portalTile]} onPress={onOpenPortal}>
+            <Ionicons name="briefcase-outline" size={20} color="#FFFFFF" />
+            <Text style={[styles.quickTitle, { color: '#FFFFFF' }]}>
+              {client.currentUser.role === 'ADMIN'
+                ? 'Admin Portal'
+                : client.currentUser.role === 'UNIVERSITY'
+                  ? 'University Portal'
+                  : 'College Portal'}
+            </Text>
+            <Text style={[styles.quickSub, { color: '#DBEAFE' }]}>Manage &amp; export</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity style={styles.quickTile} onPress={() => onGoSearch('')}>
+            <Ionicons name="compass-outline" size={20} color={MOBILE_THEME.colors.primary} />
+            <Text style={styles.quickTitle}>Explore Courses</Text>
+            <Text style={styles.quickSub}>Filter fees &amp; hostels</Text>
+          </TouchableOpacity>
+        )}
+      </View>
 
       {/* Popular Offerings */}
       <Text style={styles.sectionTitle}>Popular Courses ({offerings.length})</Text>
@@ -304,4 +339,20 @@ const styles = StyleSheet.create({
   matcherBannerTitle: { fontSize: 16, fontWeight: '800', color: MOBILE_THEME.colors.text },
   matcherBannerSub: { fontSize: 14, color: MOBILE_THEME.colors.textMuted, marginTop: 2 },
   matcherBannerAction: { fontSize: 15, fontWeight: '800', color: MOBILE_THEME.colors.primary },
+  quickGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  quickTile: {
+    width: '48.2%',
+    borderRadius: 14,
+    backgroundColor: MOBILE_THEME.colors.accentBg,
+    borderWidth: 1,
+    borderColor: MOBILE_THEME.colors.accentBorder,
+    padding: 13,
+    gap: 4,
+  },
+  portalTile: {
+    backgroundColor: MOBILE_THEME.colors.primary,
+    borderColor: MOBILE_THEME.colors.primary,
+  },
+  quickTitle: { fontSize: 14, fontWeight: '800', color: MOBILE_THEME.colors.text, marginTop: 2 },
+  quickSub: { fontSize: 12, color: MOBILE_THEME.colors.textMuted },
 });

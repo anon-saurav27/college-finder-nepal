@@ -25,6 +25,16 @@ import { EntranceExamsScreen } from './screens/EntranceExamsScreen';
 import { SavedScreen } from './screens/SavedScreen';
 import { ApplicationsScreen } from './screens/ApplicationsScreen';
 import { ProfileScreen } from './screens/ProfileScreen';
+import { CampusMapScreen } from './screens/CampusMapScreen';
+import { CompareCoursesScreen } from './screens/CompareCoursesScreen';
+import { CompareCollegesScreen } from './screens/CompareCollegesScreen';
+import { UniversityPortalScreen } from './screens/UniversityPortalScreen';
+import { CollegePortalScreen } from './screens/CollegePortalScreen';
+import { AdminPortalScreen } from './screens/AdminPortalScreen';
+import {
+  MobileSidebarDrawer,
+  SidebarNavTarget,
+} from './components/MobileSidebarDrawer';
 
 import { CollegeSelection, ScholarshipsScreen } from './screens/CollegeDiscovery';
 
@@ -68,19 +78,35 @@ function AppContent() {
   const client = useMemo(() => new MobileApiClient(), []);
   const [activeTab, setActiveTab] = useState<BottomTabName>('Home');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchModeIntent, setSearchModeIntent] = useState<'courses' | 'colleges' | 'universities'>('courses');
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedOfferingId, setSelectedOfferingId] = useState<string | null>(null);
   const [selectedCollegeId, setSelectedCollegeId] = useState<string | null>(null);
   const [selectedUniversityId, setSelectedUniversityId] = useState<string | null>(null);
   const [scholarshipsOpen, setScholarshipsOpen] = useState(false);
+  const [mapOpen, setMapOpen] = useState(false);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [compareCollegesOpen, setCompareCollegesOpen] = useState(false);
+  const [portalOpen, setPortalOpen] = useState(false);
   const [restoring,setRestoring] = useState(true);
   const [hubOpen, setHubOpen] = useState(false);
   const [filterSheetOpen, setFilterSheetOpen] = useState(false);
   const [savedIds, setSavedIds] = useState<string[]>([]);
+  const [compareCourseIds, setCompareCourseIds] = useState<string[]>([]);
+  const [compareColleges, setCompareColleges] = useState<{ slug: string; name: string }[]>([]);
   const [sessionVersion, setSessionVersion] = useState(0);
+
+  const isInstitutionalRole = Boolean(
+    client.currentUser && ['ADMIN', 'UNIVERSITY', 'COLLEGE'].includes(client.currentUser.role),
+  );
 
   useEffect(() => {
     let active = true;
-    client.onSessionCleared = () => { setSavedIds([]); setSessionVersion(v => v + 1); };
+    client.onSessionCleared = () => {
+      setSavedIds([]);
+      setPortalOpen(false);
+      setSessionVersion((v) => v + 1);
+    };
     client.restoreSession().catch(() => undefined).finally(() => {
       if(active) { setSessionVersion(v => v + 1); setRestoring(false); }
     });
@@ -89,10 +115,38 @@ function AppContent() {
 
   const clearOverlays = () => {
     setScholarshipsOpen(false);
+    setMapOpen(false);
+    setCompareOpen(false);
+    setCompareCollegesOpen(false);
+    setPortalOpen(false);
     setSelectedOfferingId(null);
     setSelectedCollegeId(null);
     setSelectedUniversityId(null);
     setHubOpen(false);
+  };
+
+  const handleToggleCompareCollege = (choice: { slug: string; name: string }) => {
+    setCompareColleges((prev) => {
+      if (prev.some((c) => c.slug === choice.slug)) {
+        return prev.filter((c) => c.slug !== choice.slug);
+      }
+      if (prev.length >= 4) {
+        Alert.alert('Choose up to four colleges', 'Remove a selected college to add another.');
+        return prev;
+      }
+      return [...prev, choice];
+    });
+  };
+
+  const handleToggleCompareCourse = (id: string) => {
+    setCompareCourseIds((prev) => {
+      if (prev.includes(id)) return prev.filter((x) => x !== id);
+      if (prev.length >= 3) {
+        Alert.alert('Maximum 3 courses', 'Remove a course before adding another to compare.');
+        return prev;
+      }
+      return [...prev, id];
+    });
   };
 
   const handleDeepLink = (url: string) => {
@@ -110,6 +164,21 @@ function AppContent() {
     } else if (parsed.screen === 'Search') {
       clearOverlays();
       setActiveTab('Search');
+    } else if (parsed.screen === 'Map') {
+      clearOverlays();
+      setMapOpen(true);
+    } else if (parsed.screen === 'Scholarships') {
+      clearOverlays();
+      setScholarshipsOpen(true);
+    } else if (parsed.screen === 'Exams') {
+      clearOverlays();
+      setHubOpen(true);
+    } else if (parsed.screen === 'CompareColleges') {
+      clearOverlays();
+      setCompareCollegesOpen(true);
+    } else if (parsed.screen === 'Compare') {
+      clearOverlays();
+      setCompareOpen(true);
     }
   };
 
@@ -162,7 +231,15 @@ function AppContent() {
   };
 
   const hasOverlay = Boolean(
-    selectedOfferingId || selectedCollegeId || selectedUniversityId || hubOpen || scholarshipsOpen,
+    selectedOfferingId ||
+      selectedCollegeId ||
+      selectedUniversityId ||
+      hubOpen ||
+      scholarshipsOpen ||
+      mapOpen ||
+      compareOpen ||
+      compareCollegesOpen ||
+      portalOpen,
   );
 
   const handleHeaderBack = () => {
@@ -174,6 +251,14 @@ function AppContent() {
       setSelectedUniversityId(null);
     } else if (scholarshipsOpen) {
       setScholarshipsOpen(false);
+    } else if (mapOpen) {
+      setMapOpen(false);
+    } else if (compareOpen) {
+      setCompareOpen(false);
+    } else if (compareCollegesOpen) {
+      setCompareCollegesOpen(false);
+    } else if (portalOpen) {
+      setPortalOpen(false);
     } else if (hubOpen) {
       setHubOpen(false);
     }
@@ -181,12 +266,77 @@ function AppContent() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (drawerOpen) {
+        setDrawerOpen(false);
+        return true;
+      }
       if (!hasOverlay) return false;
       handleHeaderBack();
       return true;
     });
     return () => sub.remove();
-  }, [selectedCollegeId,selectedOfferingId,selectedUniversityId,hubOpen,scholarshipsOpen]);
+  }, [drawerOpen,selectedCollegeId,selectedOfferingId,selectedUniversityId,hubOpen,scholarshipsOpen,mapOpen,compareOpen,compareCollegesOpen,portalOpen]);
+
+  const activeNavKey: SidebarNavTarget = portalOpen
+    ? 'Portal'
+    : compareCollegesOpen
+      ? 'CompareColleges'
+      : compareOpen
+        ? 'CompareCourses'
+        : mapOpen
+          ? 'Map'
+          : scholarshipsOpen
+            ? 'Scholarships'
+            : hubOpen
+              ? 'Exams'
+              : activeTab === 'Search'
+                ? searchModeIntent === 'colleges'
+                  ? 'SearchColleges'
+                  : searchModeIntent === 'universities'
+                    ? 'SearchUniversities'
+                    : 'SearchCourses'
+                : activeTab === 'Saved'
+                  ? 'Saved'
+                  : activeTab === 'Applications'
+                    ? 'Applications'
+                    : activeTab === 'Profile'
+                      ? 'Profile'
+                      : 'Home';
+
+  const handleSidebarNavigate = (target: SidebarNavTarget) => {
+    clearOverlays();
+    if (target === 'Home') {
+      setActiveTab('Home');
+    } else if (target === 'SearchCourses') {
+      setSearchModeIntent('courses');
+      setActiveTab('Search');
+    } else if (target === 'SearchColleges') {
+      setSearchModeIntent('colleges');
+      setActiveTab('Search');
+    } else if (target === 'SearchUniversities') {
+      setSearchModeIntent('universities');
+      setActiveTab('Search');
+    } else if (target === 'Map') {
+      setMapOpen(true);
+    } else if (target === 'CompareCourses') {
+      setCompareOpen(true);
+    } else if (target === 'CompareColleges') {
+      setCompareCollegesOpen(true);
+    } else if (target === 'Scholarships') {
+      setScholarshipsOpen(true);
+    } else if (target === 'Exams') {
+      setHubOpen(true);
+    } else if (target === 'Saved') {
+      setActiveTab('Saved');
+    } else if (target === 'Applications') {
+      setActiveTab('Applications');
+    } else if (target === 'Portal') {
+      if (isInstitutionalRole) setPortalOpen(true);
+      else setActiveTab('Profile');
+    } else if (target === 'Profile') {
+      setActiveTab('Profile');
+    }
+  };
 
   const headerSubtitle = selectedOfferingId
     ? 'Course & Campus Detail'
@@ -194,18 +344,45 @@ function AppContent() {
       ? 'College Profile'
       : selectedUniversityId
         ? 'University Profile'
-        : hubOpen
-          ? 'Entrance Exams'
-          : scholarshipsOpen ? 'Scholarships' : activeTab;
+        : portalOpen
+          ? `${client.currentUser?.role || 'Role'} Portal`
+          : compareCollegesOpen
+            ? 'Compare Colleges'
+            : compareOpen
+              ? 'Compare Courses'
+              : mapOpen
+                ? 'Campus Map'
+                : hubOpen
+                  ? 'Entrance Exams'
+                  : scholarshipsOpen
+                    ? 'Scholarships'
+                    : activeTab;
 
   if (restoring) return <ActivityIndicator accessibilityLabel="Restoring session" />;
   return (
-    <CollegeSelection client={client} key={client.currentUser?.id || 'guest'}><View style={styles.root}>
+    <CollegeSelection
+      client={client}
+      key={client.currentUser?.id || 'guest'}
+      colleges={compareColleges}
+      onToggle={handleToggleCompareCollege}
+      onOpenCompare={() => {
+        clearOverlays();
+        setCompareCollegesOpen(true);
+      }}
+    ><View style={styles.root}>
       <StatusBar style="light" />
 
       {/* Top App Bar with Safe-Area Top Margin & Icons */}
       <View style={[styles.header, { paddingTop: topInset + 10 }]}>
         <View style={styles.headerLeft}>
+          <TouchableOpacity
+            style={styles.headerIconCircle}
+            onPress={() => setDrawerOpen(true)}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Open navigation menu"
+          >
+            <Ionicons name="menu" size={22} color="#FFFFFF" />
+          </TouchableOpacity>
           {hasOverlay ? (
             <TouchableOpacity
               style={styles.headerIconCircle}
@@ -214,11 +391,7 @@ function AppContent() {
             >
               <Ionicons name="arrow-back" size={20} color="#FFFFFF" />
             </TouchableOpacity>
-          ) : (
-            <View style={styles.brandBadge}>
-              <Ionicons name="school" size={20} color={MOBILE_THEME.colors.primary} />
-            </View>
-          )}
+          ) : null}
           <View>
             <Text style={styles.headerTitle}>EduPool</Text>
             <Text style={styles.headerSub}>{headerSubtitle}</Text>
@@ -226,6 +399,21 @@ function AppContent() {
         </View>
 
         <View style={styles.headerActions}>
+          <TouchableOpacity
+            style={[styles.headerIconCircle, mapOpen && styles.headerIconCircleActive]}
+            accessibilityLabel="Campus Map"
+            onPress={() => {
+              const next = !mapOpen;
+              clearOverlays();
+              setMapOpen(next);
+            }}
+          >
+            <Ionicons
+              name={mapOpen ? 'map' : 'map-outline'}
+              size={18}
+              color="#FFFFFF"
+            />
+          </TouchableOpacity>
           <TouchableOpacity
             style={[styles.headerIconCircle, hubOpen && styles.headerIconCircleActive]}
             accessibilityLabel="Entrance Exams"
@@ -270,6 +458,8 @@ function AppContent() {
             }}
             isSaved={savedIds.includes(selectedOfferingId)}
             onToggleFavorite={(id) => void handleToggleFavorite(id)}
+            isCompared={compareCourseIds.includes(selectedOfferingId)}
+            onToggleCompare={handleToggleCompareCourse}
             onOpenCollege={(colId) => {
               setSelectedOfferingId(null);
               setSelectedCollegeId(colId);
@@ -305,6 +495,82 @@ function AppContent() {
           />
         ) : scholarshipsOpen ? (
           <ScholarshipsScreen client={client} onOffer={setSelectedOfferingId} />
+        ) : compareOpen ? (
+          <CompareCoursesScreen
+            client={client}
+            compareIds={compareCourseIds}
+            collegeCount={compareColleges.length}
+            onSwitchToColleges={() => {
+              setCompareOpen(false);
+              setCompareCollegesOpen(true);
+            }}
+            onToggleCourse={handleToggleCompareCourse}
+            onRemove={(id) => setCompareCourseIds((prev) => prev.filter((x) => x !== id))}
+            onClearAll={() => setCompareCourseIds([])}
+            onOpenOffering={(id) => setSelectedOfferingId(id)}
+            onBrowsePrograms={() => {
+              clearOverlays();
+              setSearchModeIntent('courses');
+              setActiveTab('Search');
+            }}
+            onBack={() => setCompareOpen(false)}
+          />
+        ) : compareCollegesOpen ? (
+          <CompareCollegesScreen
+            client={client}
+            selectedColleges={compareColleges}
+            onToggleCollege={handleToggleCompareCollege}
+            onClearAll={() => setCompareColleges([])}
+            onOpenCollege={(colSlug) => {
+              setCompareCollegesOpen(false);
+              setSelectedCollegeId(colSlug);
+            }}
+            onBrowseColleges={() => {
+              clearOverlays();
+              setSearchModeIntent('colleges');
+              setActiveTab('Search');
+            }}
+            onSwitchToCourses={() => {
+              setCompareCollegesOpen(false);
+              setCompareOpen(true);
+            }}
+            courseCount={compareCourseIds.length}
+            onBack={() => setCompareCollegesOpen(false)}
+          />
+        ) : mapOpen ? (
+          <CampusMapScreen
+            client={client}
+            onBack={() => setMapOpen(false)}
+            onOpenCollege={(colId) => {
+              setMapOpen(false);
+              setSelectedCollegeId(colId);
+            }}
+          />
+        ) : portalOpen && isInstitutionalRole ? (
+          client.currentUser?.role === 'ADMIN' ? (
+            <AdminPortalScreen client={client} onBack={() => setPortalOpen(false)} />
+          ) : client.currentUser?.role === 'UNIVERSITY' ? (
+            <UniversityPortalScreen
+              client={client}
+              onBack={() => setPortalOpen(false)}
+              onLogout={async () => {
+                await client.logout();
+                clearOverlays();
+                setActiveTab('Profile');
+              }}
+              onOpenCollege={(colId) => setSelectedCollegeId(colId)}
+            />
+          ) : (
+            <CollegePortalScreen
+              client={client}
+              onBack={() => setPortalOpen(false)}
+              onLogout={async () => {
+                await client.logout();
+                clearOverlays();
+                setActiveTab('Profile');
+              }}
+            />
+          )
         ) : hubOpen ? (
           <EntranceExamsScreen
             client={client}
@@ -326,11 +592,20 @@ function AppContent() {
               clearOverlays();
               setHubOpen(true);
             }}
+            onOpenMap={() => {
+              clearOverlays();
+              setMapOpen(true);
+            }}
+            onOpenPortal={() => {
+              clearOverlays();
+              setPortalOpen(true);
+            }}
           />
         ) : activeTab === 'Search' ? (
           <SearchScreen
             client={client}
             initialQuery={searchQuery}
+            initialMode={searchModeIntent}
             filterSheetOpen={filterSheetOpen}
             onCloseFilterSheet={() => setFilterSheetOpen(false)}
             onOpenOffering={(id) => setSelectedOfferingId(id)}
@@ -338,12 +613,20 @@ function AppContent() {
             onOpenUniversity={(uniId) => setSelectedUniversityId(uniId)}
             savedIds={savedIds}
             onToggleFavorite={(id) => void handleToggleFavorite(id)}
+            compareIds={compareCourseIds}
+            onToggleCompare={handleToggleCompareCourse}
           />
         ) : activeTab === 'Saved' ? (
           <SavedScreen
             client={client}
             savedIds={savedIds}
             onToggleFavorite={(id) => void handleToggleFavorite(id)}
+            compareIds={compareCourseIds}
+            onToggleCompare={handleToggleCompareCourse}
+            onOpenCompareCourses={() => {
+              clearOverlays();
+              setCompareOpen(true);
+            }}
             onOpenOffering={(id) => setSelectedOfferingId(id)}
             onOpenCollege={(colId) => setSelectedCollegeId(colId)}
             onOpenUniversity={(uniId) => setSelectedUniversityId(uniId)}
@@ -364,29 +647,88 @@ function AppContent() {
             client={client}
             onSessionChanged={() => { setSavedIds([]); setSessionVersion(v => v + 1); }}
             onOpenCollege={(colId) => setSelectedCollegeId(colId)}
+            onOpenPortal={() => {
+              clearOverlays();
+              setPortalOpen(true);
+            }}
           />
         )}
       </View>
 
+      {/* Floating Course & College Comparison Tray */}
+      {((compareCourseIds.length > 0 && !compareOpen) ||
+        (compareColleges.length > 0 && !compareCollegesOpen)) &&
+        !portalOpen && (
+          <View style={styles.floatingCompareBar}>
+            <View style={styles.floatingCompareActions}>
+              {compareCourseIds.length > 0 && !compareOpen && (
+                <TouchableOpacity
+                  style={styles.floatingCompareBtn}
+                  onPress={() => {
+                    clearOverlays();
+                    setCompareOpen(true);
+                  }}
+                >
+                  <Text style={styles.floatingCompareBtnText}>
+                    Courses ({compareCourseIds.length}/3)
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {compareColleges.length > 0 && !compareCollegesOpen && (
+                <TouchableOpacity
+                  style={[styles.floatingCompareBtn, { backgroundColor: '#059669' }]}
+                  onPress={() => {
+                    clearOverlays();
+                    setCompareCollegesOpen(true);
+                  }}
+                >
+                  <Text style={styles.floatingCompareBtnText}>
+                    Colleges ({compareColleges.length}/4)
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+            <TouchableOpacity
+              style={styles.floatingClearBtn}
+              onPress={() => {
+                setCompareCourseIds([]);
+                setCompareColleges([]);
+              }}
+            >
+              <Text style={styles.floatingClearBtnText}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
       {/* Bottom Tab Bar with Icons & Safe-Area Bottom Margin */}
       <View style={[styles.tabBar, { paddingBottom: bottomInset + 6 }]}>
         {TAB_ITEMS.map((item) => {
-          const isActive = !hasOverlay && activeTab === item.key;
+          const isPortalTab = item.key === 'Applications' && isInstitutionalRole;
+          const displayLabel = isPortalTab ? 'Portal' : item.label;
+          const iconName = isPortalTab ? 'briefcase-outline' : item.icon;
+          const activeIconName = isPortalTab ? 'briefcase' : item.activeIcon;
+          const isActive = isPortalTab
+            ? portalOpen && !selectedOfferingId && !selectedCollegeId && !selectedUniversityId
+            : !hasOverlay && activeTab === item.key;
           return (
             <TouchableOpacity
               key={item.key}
               accessibilityRole="tab"
               accessibilityState={{ selected: isActive }}
-              accessibilityLabel={item.label}
+              accessibilityLabel={displayLabel}
               style={styles.tabItem}
               onPress={() => {
                 clearOverlays();
-                setActiveTab(item.key);
+                if (isPortalTab) {
+                  setPortalOpen(true);
+                } else {
+                  setActiveTab(item.key);
+                }
               }}
             >
               <View style={[styles.tabIconPill, isActive && styles.tabIconPillActive]}>
                 <Ionicons
-                  name={isActive ? item.activeIcon : item.icon}
+                  name={isActive ? activeIconName : iconName}
                   size={21}
                   color={isActive ? MOBILE_THEME.colors.primary : MOBILE_THEME.colors.textMuted}
                 />
@@ -402,12 +744,28 @@ function AppContent() {
                 numberOfLines={1}
                 style={[styles.tabText, isActive && styles.tabTextActive]}
               >
-                {item.label}
+                {displayLabel}
               </Text>
             </TouchableOpacity>
           );
         })}
       </View>
+      {/* Slide-out Navigation Sidebar Drawer */}
+      <MobileSidebarDrawer
+        visible={drawerOpen}
+        onClose={() => setDrawerOpen(false)}
+        activeKey={activeNavKey}
+        user={client.currentUser}
+        savedCount={savedIds.length}
+        compareCount={compareCourseIds.length}
+        compareCollegeCount={compareColleges.length}
+        onNavigate={handleSidebarNavigate}
+        onLogout={async () => {
+          await client.logout();
+          clearOverlays();
+          setActiveTab('Profile');
+        }}
+      />
     </View></CollegeSelection>
   );
 }
@@ -527,4 +885,30 @@ const styles = StyleSheet.create({
   },
   tabText: { fontSize: 13, fontWeight: '600', color: MOBILE_THEME.colors.textMuted },
   tabTextActive: { color: MOBILE_THEME.colors.primary, fontWeight: '800' },
+  floatingCompareBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: '#0F172A',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#1E293B',
+  },
+  floatingCompareLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  floatingCompareText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  floatingCompareActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  floatingCompareBtn: {
+    backgroundColor: MOBILE_THEME.colors.primary,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  floatingCompareBtnText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  floatingClearBtn: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+  },
+  floatingClearBtnText: { color: '#CBD5E1', fontSize: 12, fontWeight: '600' },
 });

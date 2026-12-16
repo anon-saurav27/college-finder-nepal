@@ -18,6 +18,7 @@ demo-credentials/
 ~$*.docx
 
 # Documentation & reports (kept local only)
+extra/
 *.md
 docs/
 commands.txt

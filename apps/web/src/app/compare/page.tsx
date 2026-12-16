@@ -3,15 +3,10 @@
 import React, { Suspense, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Award, Scale, Trash2, ArrowRight, Share2, Check, Printer } from 'lucide-react';
-import {
-  API_BASE_URL,
-  FALLBACK_OFFERINGS,
-  OfferingItem,
-  formatNpr,
-  normalizeOffering,
-} from '@/lib/api-data';
+import { Scale, Trash2, ArrowRight, Share2, Check, Printer } from 'lucide-react';
+import { API_BASE_URL, FALLBACK_OFFERINGS, OfferingItem, formatNpr, normalizeOffering } from '@/lib/api-data';
 import { useApp } from '@/components/AppProvider';
+import { useCollegeLibrary } from '@/components/CollegeLibrary';
 
 interface CompareAnalysis {
   bestValueId: string | null;
@@ -36,6 +31,7 @@ function ComparePageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { compareIds, toggleCompare, clearCompare } = useApp();
+  const { selected: selectedCollegeSlugs } = useCollegeLibrary();
   const [copied, setCopied] = useState(false);
 
   const urlIds = useMemo(() => {
@@ -119,7 +115,7 @@ function ComparePageContent() {
             Side-by-Side Comparison (Max 3)
           </span>
           <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
-            Compare College Programs in Nepal
+            Compare Courses in Nepal
           </h1>
         </div>
         {items.length > 0 && (
@@ -150,32 +146,30 @@ function ComparePageContent() {
         )}
       </div>
 
-      {items.length >= 2 && analysis && (
-        <div className="mt-6 rounded-2xl border border-emerald-200 bg-gradient-to-r from-emerald-50/90 via-white to-blue-50/80 p-4 shadow-sm dark:border-emerald-900/50 dark:from-emerald-950/30 dark:via-slate-900 dark:to-slate-900">
-          <div className="flex items-start gap-3">
-            <div className="rounded-xl bg-emerald-600 p-2 text-white">
-              <Award className="h-4 w-4" />
-            </div>
-            <div className="space-y-1">
-              <div className="text-xs font-bold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
-                Smart Comparison Verdict
-              </div>
-              <p className="text-sm font-medium text-slate-800 dark:text-slate-100">
-                {analysis.verdictSummary}
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
+      {/* Unified Compare Switcher */}
+      <div className="mt-5 flex flex-wrap gap-2 print:hidden">
+        <Link
+          href="/compare"
+          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-xs font-bold text-white shadow-sm"
+        >
+          Compare Courses {compareIds.length > 0 ? `(${compareIds.length}/3)` : ''}
+        </Link>
+        <Link
+          href="/compare/colleges"
+          className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-blue-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+        >
+          Compare Colleges {selectedCollegeSlugs.length > 0 ? `(${selectedCollegeSlugs.length}/4)` : ''}
+        </Link>
+      </div>
 
       {items.length === 0 ? (
         <div className="mt-8 rounded-2xl border border-blue-100 bg-blue-50/40 p-12 text-center dark:border-slate-800 dark:bg-slate-900">
           <Scale className="mx-auto h-10 w-10 text-blue-600" />
           <h2 className="mt-3 text-lg font-bold text-slate-900 dark:text-white">
-            No Programs Selected for Comparison
+            No Courses Selected for Comparison
           </h2>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Select up to 3 college programs from the Search page to compare fees, syllabuses, scholarships, and hostels side by side.
+            Select up to 3 college courses from the Search page to compare fees, credit hours, scholarships, seats, and entrance requirements side by side.
           </p>
           <Link
             href="/search"
@@ -293,7 +287,7 @@ function ComparePageContent() {
                 })}
               </tr>
               <tr>
-                <td className="p-4 font-semibold text-slate-700 dark:text-slate-200">Scholarships</td>
+                <td className="p-4 font-semibold text-slate-700 dark:text-slate-200">Course Scholarships</td>
                 {items.map((item) => (
                   <td key={item.id} className="p-4">
                     <div className="flex flex-wrap items-center gap-1.5">
@@ -323,16 +317,9 @@ function ComparePageContent() {
                         </span>
                       )}
                     </div>
-                  </td>
-                ))}
-              </tr>
-              <tr>
-                <td className="p-4 font-semibold text-slate-700">Hostel Facility</td>
-                {items.map((item) => (
-                  <td key={item.id} className="p-4">
-                    {item.college.hostel?.isAvailable
-                      ? `Available (NPR ${item.college.hostel.monthlyFee}/month)`
-                      : 'Not available on campus'}
+                    {Array.isArray(item.intakeMonths) && item.intakeMonths.length > 0 && (
+                      <div className="text-xs text-slate-500">{item.intakeMonths.join(', ')}</div>
+                    )}
                   </td>
                 ))}
               </tr>

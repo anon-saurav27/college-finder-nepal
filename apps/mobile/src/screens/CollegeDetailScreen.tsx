@@ -155,18 +155,29 @@ export function CollegeDetailScreen({
           <Ionicons name="arrow-back" size={16} color={MOBILE_THEME.colors.primary} />
           <Text style={styles.backText}>Back</Text>
         </TouchableOpacity>
-        <TouchableOpacity
-          style={styles.shareChip}
-          onPress={() =>
-            void Share.share({
-              title: detail.name,
-              message: `${detail.name} — collegenepal://colleges/${detail.slug || detail.id}`,
-            })
-          }
-        >
-          <Ionicons name="share-social-outline" size={15} color={MOBILE_THEME.colors.primary} />
-          <Text style={styles.shareChipText}>Share</Text>
-        </TouchableOpacity>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity
+            style={styles.shareChip}
+            onPress={() =>
+              void Linking.openURL(client.getCollegePdfUrl(detail.slug || detail.id)).catch(() => undefined)
+            }
+          >
+            <Ionicons name="document-text-outline" size={15} color={MOBILE_THEME.colors.primary} />
+            <Text style={styles.shareChipText}>Brochure PDF</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.shareChip}
+            onPress={() =>
+              void Share.share({
+                title: detail.name,
+                message: `${detail.name} — collegenepal://colleges/${detail.slug || detail.id}`,
+              })
+            }
+          >
+            <Ionicons name="share-social-outline" size={15} color={MOBILE_THEME.colors.primary} />
+            <Text style={styles.shareChipText}>Share</Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {detail._fromOfflineCache && (

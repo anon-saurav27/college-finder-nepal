@@ -88,7 +88,7 @@ export function EntranceExamsScreen({ client, onBack }: EntranceExamsScreenProps
                   <Text style={styles.daysText}>{ex.conductingBody}</Text>
                 </View>
                 <Text style={styles.cardTitle}>{ex.name}</Text>
-                {ex.sampleSchedule && <Text style={styles.metaText}>Sample schedule ? Confirm dates with the university</Text>}
+                {ex.sampleSchedule && <Text style={styles.metaText}>Sample schedule • Confirm dates with the university</Text>}
                 <Text style={styles.metaText}>{ex.syllabusSummary}</Text>
                 <Text style={styles.summaryText}>
                   Exam Date: {String(ex.examDate || '').slice(0, 10) || 'TBA'} • Form Deadline:{' '}

@@ -20,6 +20,7 @@ demo-credentials/
 # Documentation & reports (kept local only)
 extra/
 *.md
+!README.md
 docs/
 commands.txt
 *.docx
